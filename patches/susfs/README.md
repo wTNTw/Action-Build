@@ -114,3 +114,26 @@ BakaSU 的 `kernel/tools/susfs_compat.mk` 用
 注意：这里**没有**照抄上游那份 150 行的 `susfs_selinux_setprocattr()`，而是先解析再调用
 原函数（app 调用者会多解析一次，换取不复制一份 setprocattr 的维护代价）。
 `avd->allowed` 伪装仍未移植（原因见上，它会把 `system_server` 看到的自家权限改错）。
+
+## 类型隐藏的实测结论（2026-11-29，manual 路径已接通）
+
+已按上游思路把 manual 集成补上并刷机验证，结果分成两半：
+
+**内核侧：通了。**
+- 构建日志出现 `BakaSU/susfs_feature_check: selinux_hide manual hook found`；
+- 设备日志：`selinux_hide: set to 1` → `selinux_hide: init selinux hide` →
+  `selinux_hide: access_write: 0x... [sel_write_access...]`（manual 模式自己 patch selinuxfs）；
+- 设备正常开机（`boot_completed=1`）。
+- 日志里有一条 `selinux_hide: fake status is not initialized after post-fs-data!`：
+  它出现在 5.5s，而 hide 在 5.8s 才 `set to 1`，属于顺序噪声；auto 模式同一位置不打印，
+  但后续 hide 逻辑（access_write 替换）确实生效了。
+
+**类型表：还是空的，而且这不是内核的问题。**
+- 两份日志（auto 与 manual）里 `av_rule` 各约 1.18 万条——BakaSU 的默认规则集会记录；
+- 但 `SUS_TYPE` 记录数都是 **0**：`susfs_add_sus_type()` 只有 `ksu_type()` 被调用时才写，
+  而 `ksu_type()` 由管理器下发"要隐藏的类型"触发；
+- BakaSU 管理器（v4.2.0-rc3，`versionCode=35292`）的 `SuSFSConfig` 里**没有**类型列表字段，
+  UI 也没有对应入口，`ksu_susfs --help` 同样没有类型命令。
+
+所以现阶段"隐藏类型"是**没有配置入口**导致的空闲，不是内核不支持：一旦管理器提供该配置，
+`ksu_type()` → `susfs_add_sus_type()` → `susfs_is_sid_type_hidden()` 这条链路已经就位。

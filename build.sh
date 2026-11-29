@@ -142,10 +142,11 @@ if [ $KSU_ENABLE -eq 1 ]; then
     echo "KSU is enabled"
     # KSU 源码版本：沿用 OnePlus 工作流的 KSU_META 约定
     #   管理器分支名/内置分支名/自定义版本标识(可省略)/回退提交hash(可省略)
-    # 留空使用 LG V60 已验证的版本（run 43839429369）。新版 main 需要内核侧
-    # SUSFS UID filter 接口，当前 V60 的 SUSFS v2.3.0 基线尚未提供。
-    # 显式传 main/main// 可跟随上游，或传 main/main//<hash> 指定提交。
-    KSU_META="${KSU_META:-main/main//5d6d1843c8937f5ff2a145dc89a0cf46030ae6f8}"
+    # 默认跟随 BakaSU main。内核侧依赖由 patches/susfs/ 的 0004~0006 提供
+    # （UID filter 命令、susfs 类型记录与 SELinux 类型隐藏钩子）；如果上游再引入
+    # 新的内核侧符号，构建会在这里编不过，届时补一个补丁而不是回退版本号。
+    # 需要复现旧构建时可传 main/main//<hash> 指定提交。
+    KSU_META="${KSU_META:-main/main//}"
     if [ "$(printf '%s' "$KSU_META" | tr -cd '/' | wc -c)" -lt 3 ]; then
         echo "错误: KSU_META 参数缺少必要的分隔符 '/'，格式应为: 管理器分支名/内置分支名/自定义标识(可省略)/提交hash(可省略)"
         exit 1

@@ -26,7 +26,6 @@
 | `0002-susfs-v2.3.0-zygote-next-mnt-hook.patch` | `fs/namespace.c` 的 `__lookup_mnt()` 增加 zygote_next 绕过钩子 | `CONFIG_KSU_SUSFS_SUS_MOUNT`，`susfs_def.h` 里已有 `TIF_PROC_UMOUNTED_FOR_ZYGOTE_NEXT`/`DEFAULT_KSU_MNT_ID` |
 | `0003-susfs-v2.3.0-no-su-fastpath.patch` | `fs/exec.c`、`fs/stat.c`、`fs/open.c` 快路径 `susfs_is_current_proc_umounted()` → `susfs_is_current_proc_no_su()` | KSU 必须置位 `TIF_PROC_NO_SU` |
 | `0005-susfs-v2.4-sus-type.patch` | 上游 `61fc8b7` 的 susfs 类型记录：`sus_type` / `avd_allowed` 两张 RCU 哈希表与 `susfs_add_sus_type()`、`susfs_is_sus_type_rcu()`、`susfs_add_sus_avd_allowed_by_type()`、`susfs_spoof_avd_allowed_rcu()`（纯数据结构，没有执行点，不改变任何现存行为） | 需要 `linux/hash.h` |
-| `0006-selinux-type-hide-hooks.patch` | 只保留 `setprocattr` 侧的类型隐藏：`ss/services.c` 提供 `susfs_is_sid_type_hidden()`，`hooks.c` 在 `selinux_setprocattr()` 里对隐藏类型返回 `-EINVAL`（`uid >= 10000` 且非 KSU 域）。**不移植** `avd->allowed` 伪装 | `CONFIG_KSU_SUSFS` |
 | `0004-susfs-v2.4-uid-filter.patch` | 上游 v2.4 的 `sus_path_uid_filter` / `priority_uid_filter`：`fs/susfs.c`、`susfs.h`、`susfs_def.h`、`block/ioprio.c`、`kernel/sys.c` | 无（`priority` 部分受 `CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER` 控制） |
 
 ## 0004：UID filter（4.19 适配说明）
@@ -137,3 +136,16 @@ BakaSU 的 `kernel/tools/susfs_compat.mk` 用
 
 所以现阶段"隐藏类型"是**没有配置入口**导致的空闲，不是内核不支持：一旦管理器提供该配置，
 `ksu_type()` → `susfs_add_sus_type()` → `susfs_is_sid_type_hidden()` 这条链路已经就位。
+
+## 为什么最终没有保留 0006（manual 路径）
+
+manual 集成实测能开机、`selinux_hide` 也确实初始化并 patch 了 selinuxfs 的
+`write_op[SEL_ACCESS]`，但类型表始终是 0：`ksu_type()` 由管理器下发类型列表才触发，
+而 BakaSU 管理器（v4.2.0-rc3 / `versionCode=35292`）的 `SuSFSConfig` 没有类型字段，
+UI 与 CLI 也都没有入口。同时 manual 分支还依赖内核侧的“假 status 页”机制
+（上游在 `status.c`/`selinuxfs.c` 里做，这棵 4.19 树没有 `status.c`）。
+
+留着它只会让 BakaSU 从已验证的 auto/KernelPatch 路径切到 manual，却换不到任何
+可用功能，所以撤掉：补丁集回到 `0001`–`0005`，设备侧继续用 auto 路径。
+上游哪天在管理器里开放“隐藏类型”，再把 0006 那套（`susfs_is_sid_type_hidden()` +
+`handle_selinux_setprocattr()` + `ksu_selinux_hide_running`）加回来即可。

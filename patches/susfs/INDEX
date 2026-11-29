@@ -5,4 +5,3 @@
 0003-susfs-v2.3.0-no-su-fastpath.patch
 0004-susfs-v2.4-uid-filter.patch
 0005-susfs-v2.4-sus-type.patch
-0006-selinux-type-hide-hooks.patch

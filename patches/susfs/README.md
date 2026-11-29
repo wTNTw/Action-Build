@@ -31,9 +31,12 @@
 `build.sh` 会 grep `KernelSU/` 里有没有 `susfs_set_current_proc_no_su`，有才应用 0003，
 没有就跳过（否则 `no_su` 永不为真，stat/faccessat 的 SUSFS 重定向会被整体绕过）。
 
-- BakaSU `main`：**有**（`kernel/hook/setuid_hook.c`、`kernel/feature/sucompat.h`）→ 应用 0003。
-  实测 run `40163464027`（默认 `KSU_META=main/main//`）日志为 `no_su supported: true`，
-  三个补丁全部 applied，BakaSU 自身打印 `-- SUSFS_VERSION: v2.3.0`。
+- LG V60 默认固定在 BakaSU `5d6d1843`，该版本支持 `no_su`。同一内核基线的
+  [构建 #43839429369](https://github.com/wTNTw/Action-Build/actions/runs/43839429369) 已通过，
+  三个补丁均已应用，BakaSU 打印 `-- SUSFS_VERSION: v2.3.0`。
+- 不再默认跟随 `main`：新版 BakaSU 依赖当前 LG V60 内核未提供的 SUSFS UID filter
+  接口（[失败 #46113969879](https://github.com/wTNTw/Action-Build/actions/runs/46113969879)）。
+  如需使用其他兼容版本，可显式设置 `KSU_META`。
 - 若将来换用不支持 `no_su` 的 KSU 分支，0003 会自动跳过，构建仍然成功，
   只是快路径退回旧的 `umounted` 语义。
 

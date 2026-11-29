@@ -93,3 +93,23 @@ BakaSU 2026-11-22 起的内核代码会用到 `CMD_SUSFS_SET_SUS_PATH_UID_FILTER
 1. 在干净的内核树上改，`git diff -- 路径 > patches/susfs/0004-xxx.patch`；
 2. 文件名加入 `INDEX`（顺序即应用顺序）；
 3. 更新本 README 的表格与基线说明。
+
+## 现状：类型隐藏目前是「休眠」的（2026-11-29 实测）
+
+真机上核对过，两条独立原因：
+
+1. BakaSU 管理器（v4.2.0-rc3）的 SuSFS 页面**没有**“隐藏类型”这一项，只有
+   Path / Kstat / Map / OpenRedirect / PriorityUidFilter / SusPathUidFilter / Standard / Status。
+2. BakaSU 的 `kernel/tools/susfs_compat.mk` 用
+   `grep -q ksu_selinux_hide_running $(srctree)/security/selinux/hooks.c` 判断内核是否集成了
+   “manual hook”。我们的 `hooks.c` 里没有这个符号，所以构建日志没有
+   `susfs_feature_check: selinux_hide manual hook found`，BakaSU 退回 **auto/KernelPatch** 路径。
+   auto 路径只记 av 规则（pstore 里能看到 `susfs_add_sus_avd_allowed_by_type`），
+   **不会**调用 `susfs_add_sus_type`，所以类型表永远是空的，`susfs_is_sid_type_hidden()`
+   永远返回 false —— `0006` 里那段检查目前是死代码（无害，作为 manual 路径的地基留着）。
+
+想真正启用类型隐藏，需要把上游 `hooks.c` 的 manual 集成补上：`extern bool
+ksu_selinux_hide_running`、一份 `susfs_selinux_setprocattr()`（约 150 行，按 4.19 签名改写）、
+`handle_selinux_setprocattr()` 包装，以及在 `selinux_hooks[]` 里替换 `setprocattr` 注册。
+代价是：一旦这个符号出现，BakaSU 就改用 manual 路径，**不再**用现在的 KernelPatch auto hook，
+需要重新验证“隐藏 SELinux 修改”整体仍然有效。

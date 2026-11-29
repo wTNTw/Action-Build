@@ -13,3 +13,6 @@
 Thumbs.db
 .openbitfun/
 /.openbitfun/search/flashgrep-index/
+
+# 本地调试产物（内核镜像备份、临时 zip）
+.temp/

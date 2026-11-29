@@ -145,7 +145,7 @@ if [ $KSU_ENABLE -eq 1 ]; then
     # 留空使用 LG V60 已验证的版本（run 43839429369）。新版 main 需要内核侧
     # SUSFS UID filter 接口，当前 V60 的 SUSFS v2.3.0 基线尚未提供。
     # 显式传 main/main// 可跟随上游，或传 main/main//<hash> 指定提交。
-    KSU_META="${KSU_META:-main/main//5d6d1843c8937f5ff2a145dc89a0cf46030ae6f8}"
+    KSU_META="${KSU_META:-main/main//}"
     if [ "$(printf '%s' "$KSU_META" | tr -cd '/' | wc -c)" -lt 3 ]; then
         echo "错误: KSU_META 参数缺少必要的分隔符 '/'，格式应为: 管理器分支名/内置分支名/自定义标识(可省略)/提交hash(可省略)"
         exit 1

@@ -48,7 +48,7 @@ on:
         default: ''
       KSU_META:
         type: string
-        description: "留空使用 LG V60 已验证的 BakaSU 版本；自定义格式：管理器分支/内置分支/可选标识/可选提交哈希。//Leave empty for the tested LG V60 revision; override as manager branch/builtin branch/optional label/optional commit hash."
+        description: "管理器分支名(必填)/内置分支名(必填)/自定义版本标识(留空不修改)/回退分支提交哈希版本(留空不修改)//Manager Branch name (Required) / Builtin branch name (Required) / Custom version identifier (Leave blank to not modify) / Rollback branch commit hash version (Leave blank to not modify)"
         required: false
         default: ''
       ZRAM:

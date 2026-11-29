@@ -66,7 +66,24 @@ if (unlikely(susfs_is_sus_type_rcu(typdatum->value)) &&   /* 空表立即返回 
         goto out;
 ```
 
-`avd->allowed` 的伪装是纯 RCU 查表：没有记录时就是一次空桶扫描，不改任何判定。
+`avd->allowed` 的伪装**只放在 `security_compute_av_user()`**（selinuxfs 给用户空间的决策查询），
+绝不放进 `security_compute_av()`：后者是真正的权限判定路径。
+
+这一条是被一次真机开机失败打出来的。pstore 里能直接看到证据：
+
+```
+susfs:[0][1][susfs_add_sus_avd_allowed_by_type] av_rule '3 3550 2 0' ...
+KernelSU: Cached susfs_priv_app SID: 75
+avc: denied { execute } for pid=1 comm="init" ... scontext=u:r:kernel:s0 tclass=file
+avc: denied { fork } for pid=1 comm="init" ...
+Kernel panic - not syncing: current pid is init!!! exitcode=0x00000000
+```
+
+BakaSU main 在 init 阶段就会调用 `ksu_allow()` 记录规则（记录下来的“原值”常常是 0），
+如果连执行路径也伪装，init 自己的权限会被改掉 → init 死 → LG watchdog 直接 panic。
+上游只改 `_user` 变体，就是这个原因。`structural-check.py` 里加了对应断言：
+`services.c` 中 `susfs_spoof_avd_allowed_rcu` 的**实际调用必须恰好 1 处，且位于
+`security_compute_av_user()` 内**。
 
 验证方式是"一次只加一个补丁"，每批都真机刷入确认能开机：
 0004（35261 起）→ 0005 → 0006。历史上 35291 那次失败正是跳过了这个逐批验证。

@@ -21,31 +21,25 @@
  /* Policy capability names */
  const char *selinux_policycap_names[__POLICYDB_CAPABILITY_MAX] = {
  	"network_peer_controls",
-@@ -1154,6 +1161,11 @@
- 	}
- 	context_struct_compute_av(policydb, scontext, tcontext, tclass, avd,
- 				  xperms);
-+#ifdef CONFIG_KSU_SUSFS
-+	/* pure RCU lookup: a no-op while no rule has been recorded */
-+	susfs_spoof_avd_allowed_rcu(scontext->type, tcontext->type, tclass,
-+				    &avd->allowed);
-+#endif // #ifdef CONFIG_KSU_SUSFS
- 	map_decision(&state->ss->map, orig_tclass, avd,
- 		     policydb->allow_unknown);
- out:
-@@ -1208,6 +1220,11 @@
+@@ -1208,6 +1215,17 @@
  
  	context_struct_compute_av(policydb, scontext, tcontext, tclass, avd,
  				  NULL);
 +#ifdef CONFIG_KSU_SUSFS
-+	/* pure RCU lookup: a no-op while no rule has been recorded */
++	/*
++	 * Only the userspace query path is spoofed (selinuxfs reports this
++	 * decision). security_compute_av(), which enforces permissions, must
++	 * stay untouched: spoofing it made init lose its own permissions and
++	 * the kernel panicked with "current pid is init!!!".
++	 * Pure RCU lookup, a no-op while no rule has been recorded.
++	 */
 +	susfs_spoof_avd_allowed_rcu(scontext->type, tcontext->type, tclass,
 +				    &avd->allowed);
 +#endif // #ifdef CONFIG_KSU_SUSFS
   out:
  	read_unlock(&state->ss->policy_rwlock);
  	return;
-@@ -1443,6 +1460,22 @@
+@@ -1443,6 +1461,22 @@
  	if (!typdatum || typdatum->attribute)
  		goto out;
  

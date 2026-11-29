@@ -25,6 +25,26 @@
 | `0001-susfs-v2.3.0-version.patch` | `include/linux/susfs.h` 的 `SUSFS_VERSION` → `v2.3.0` | 无 |
 | `0002-susfs-v2.3.0-zygote-next-mnt-hook.patch` | `fs/namespace.c` 的 `__lookup_mnt()` 增加 zygote_next 绕过钩子 | `CONFIG_KSU_SUSFS_SUS_MOUNT`，`susfs_def.h` 里已有 `TIF_PROC_UMOUNTED_FOR_ZYGOTE_NEXT`/`DEFAULT_KSU_MNT_ID` |
 | `0003-susfs-v2.3.0-no-su-fastpath.patch` | `fs/exec.c`、`fs/stat.c`、`fs/open.c` 快路径 `susfs_is_current_proc_umounted()` → `susfs_is_current_proc_no_su()` | KSU 必须置位 `TIF_PROC_NO_SU` |
+| `0004-susfs-v2.4-uid-filter.patch` | 上游 v2.4 的 `sus_path_uid_filter` / `priority_uid_filter`：`fs/susfs.c`、`susfs.h`、`susfs_def.h`、`block/ioprio.c`、`kernel/sys.c` | 无（`priority` 部分受 `CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER` 控制） |
+
+## 0004：UID filter（4.19 适配说明）
+
+BakaSU 2026-11-22 起的内核代码会用到 `CMD_SUSFS_SET_SUS_PATH_UID_FILTER` /
+`CMD_SUSFS_SET_PRIORITY_UID_FILTER`，内核侧没有这两个命令就编不过（见
+[失败 #46113969879](https://github.com/wTNTw/Action-Build/actions/runs/46113969879)）。
+0004 从上游 `gki-android12-5.10` 移植这两个 feature：
+
+- 上游代码整段搬过来（`fs/susfs.c`），只把 `inode->i_mapping->flags` 换成本树的
+  `inode->i_state`（这棵 4.19 树把 `AS_FLAGS_*` 放在 `i_state` 上）；
+- `susfs_is_inode_sus_path()` 保留原有的 `susfs_is_current_proc_umounted_app()` 闸门和
+  “文件属主可见”例外，把 UID filter 作为额外白名单叠加，而不是采用上游 2.4 的
+  “默认对全部 app 隐藏”语义；白名单为空时行为与打补丁前完全一致；
+- 调用点 `block/ioprio.c`、`kernel/sys.c` 各 3 处，用于 priority filter 的实际拦截
+  （表为空时不生效）。
+
+目前 KSU 仍固定在 `5d6d1843`（35261）：0004 只是让内核先具备这些接口，行为应当与
+打补丁前一致。验证顺序是“一次只加一个补丁”：先 0004、再 0005、最后 0006，
+全部通过后才取消固定。
 
 ## 0003 为什么要按 KSU 分支决定
 

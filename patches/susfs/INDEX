@@ -3,3 +3,4 @@
 0001-susfs-v2.3.0-version.patch
 0002-susfs-v2.3.0-zygote-next-mnt-hook.patch
 0003-susfs-v2.3.0-no-su-fastpath.patch
+0004-susfs-v2.4-uid-filter.patch

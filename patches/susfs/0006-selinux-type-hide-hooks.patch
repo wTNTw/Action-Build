@@ -1,36 +1,17 @@
 --- a/security/selinux/ss/services.c
 +++ b/security/selinux/ss/services.c
-@@ -69,6 +69,11 @@
+@@ -69,6 +69,10 @@
  #include "ebitmap.h"
  #include "audit.h"
  
 +#ifdef CONFIG_KSU_SUSFS
 +extern bool susfs_is_sus_type_rcu(u32 type_value);
-+extern void susfs_spoof_avd_allowed_rcu(u32 s_type, u32 t_type, u32 c_type, u32 *avd_allowed);
 +#endif // #ifdef CONFIG_KSU_SUSFS
 +
  /* Policy capability names */
  const char *selinux_policycap_names[__POLICYDB_CAPABILITY_MAX] = {
  	"network_peer_controls",
-@@ -1208,6 +1213,17 @@
- 
- 	context_struct_compute_av(policydb, scontext, tcontext, tclass, avd,
- 				  NULL);
-+#ifdef CONFIG_KSU_SUSFS
-+	/*
-+	 * Only the userspace query path is spoofed: selinuxfs reports this
-+	 * decision back to the caller. security_compute_av(), the enforcement
-+	 * path, must stay untouched -- spoofing it made init lose its own
-+	 * permissions ("Kernel panic: current pid is init!!!").
-+	 * Pure RCU lookup, a no-op while no rule has been recorded.
-+	 */
-+	susfs_spoof_avd_allowed_rcu(scontext->type, tcontext->type, tclass,
-+				    &avd->allowed);
-+#endif // #ifdef CONFIG_KSU_SUSFS
-  out:
- 	read_unlock(&state->ss->policy_rwlock);
- 	return;
-@@ -3767,3 +3783,26 @@
+@@ -3767,3 +3771,26 @@
  	return 0;
  
  }

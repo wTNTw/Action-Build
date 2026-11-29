@@ -26,7 +26,7 @@
 | `0002-susfs-v2.3.0-zygote-next-mnt-hook.patch` | `fs/namespace.c` 的 `__lookup_mnt()` 增加 zygote_next 绕过钩子 | `CONFIG_KSU_SUSFS_SUS_MOUNT`，`susfs_def.h` 里已有 `TIF_PROC_UMOUNTED_FOR_ZYGOTE_NEXT`/`DEFAULT_KSU_MNT_ID` |
 | `0003-susfs-v2.3.0-no-su-fastpath.patch` | `fs/exec.c`、`fs/stat.c`、`fs/open.c` 快路径 `susfs_is_current_proc_umounted()` → `susfs_is_current_proc_no_su()` | KSU 必须置位 `TIF_PROC_NO_SU` |
 | `0005-susfs-v2.4-sus-type.patch` | 上游 `61fc8b7` 的 susfs 类型记录：`sus_type` / `avd_allowed` 两张 RCU 哈希表与 `susfs_add_sus_type()`、`susfs_is_sus_type_rcu()`、`susfs_add_sus_avd_allowed_by_type()`、`susfs_spoof_avd_allowed_rcu()`（纯数据结构，没有执行点，不改变任何现存行为） | 需要 `linux/hash.h` |
-| `0006-selinux-type-hide-hooks.patch` | 让 `0005` 生效的两个 4.19 钩子：`ss/services.c` 提供 `susfs_is_sid_type_hidden()`，并在 `security_compute_av_user()`（仅用户空间查询路径）伪装 `avd->allowed`；`hooks.c` 只在 `selinux_setprocattr()` 里拒绝隐藏类型（`uid >= 10000` 且非 KSU 域） | `CONFIG_KSU_SUSFS` |
+| `0006-selinux-type-hide-hooks.patch` | 只保留 `setprocattr` 侧的类型隐藏：`ss/services.c` 提供 `susfs_is_sid_type_hidden()`，`hooks.c` 在 `selinux_setprocattr()` 里对隐藏类型返回 `-EINVAL`（`uid >= 10000` 且非 KSU 域）。**不移植** `avd->allowed` 伪装 | `CONFIG_KSU_SUSFS` |
 | `0004-susfs-v2.4-uid-filter.patch` | 上游 v2.4 的 `sus_path_uid_filter` / `priority_uid_filter`：`fs/susfs.c`、`susfs.h`、`susfs_def.h`、`block/ioprio.c`、`kernel/sys.c` | 无（`priority` 部分受 `CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER` 控制） |
 
 ## 0004：UID filter（4.19 适配说明）
@@ -59,6 +59,10 @@ BakaSU 2026-11-22 起的内核代码会用到 `CMD_SUSFS_SET_SUS_PATH_UID_FILTER
    自己的权限改掉。上游只伪装 `security_compute_av_user()`（selinuxfs 给用户空间的查询），
    所以这里也只放那一处。
 2. **类型隐藏放进 `string_to_context_struct()` → 系统能起但用户态崩溃循环。**
+   （同一症状还有第三个来源：`security_compute_av_user()` 里的 `avd->allowed` 伪装。
+   它对所有调用者生效，`system_server`（uid 1000）查权限时会拿到被改写的掩码，
+   而这棵树里 BakaSU 记录的 `(s_type,t_type,c_type)` 与查询参数对不上，因此**整段不移植**。
+   判据：`main` + 0001–0005 能开机，加上伪装就起不来。）
    现象：内核活着，init 一直跑，`tombstoned` 每 5 秒被拉起一次，永远到不了桌面。
    原因是这个判断对所有 app 的上下文查找生效，而 `setprocattr` 之外还有别的正常查找。
    现在只在 `selinux_setprocattr()` 里拒绝（`uid >= 10000` 且非 KSU 域），这与上游

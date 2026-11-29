@@ -1,0 +1,70 @@
+--- a/security/selinux/ss/services.c
++++ b/security/selinux/ss/services.c
+@@ -52,6 +52,7 @@
+ #include <linux/flex_array.h>
+ #include <linux/vmalloc.h>
+ #include <net/netlabel.h>
++#include <linux/cred.h>
+ 
+ #include "flask.h"
+ #include "avc.h"
+@@ -69,6 +70,12 @@
+ #include "ebitmap.h"
+ #include "audit.h"
+ 
++#ifdef CONFIG_KSU_SUSFS
++extern bool susfs_is_sus_type_rcu(u32 type_value);
++extern bool susfs_is_current_ksu_domain(void);
++extern void susfs_spoof_avd_allowed_rcu(u32 s_type, u32 t_type, u32 c_type, u32 *avd_allowed);
++#endif // #ifdef CONFIG_KSU_SUSFS
++
+ /* Policy capability names */
+ const char *selinux_policycap_names[__POLICYDB_CAPABILITY_MAX] = {
+ 	"network_peer_controls",
+@@ -1154,6 +1161,11 @@
+ 	}
+ 	context_struct_compute_av(policydb, scontext, tcontext, tclass, avd,
+ 				  xperms);
++#ifdef CONFIG_KSU_SUSFS
++	/* pure RCU lookup: a no-op while no rule has been recorded */
++	susfs_spoof_avd_allowed_rcu(scontext->type, tcontext->type, tclass,
++				    &avd->allowed);
++#endif // #ifdef CONFIG_KSU_SUSFS
+ 	map_decision(&state->ss->map, orig_tclass, avd,
+ 		     policydb->allow_unknown);
+ out:
+@@ -1208,6 +1220,11 @@
+ 
+ 	context_struct_compute_av(policydb, scontext, tcontext, tclass, avd,
+ 				  NULL);
++#ifdef CONFIG_KSU_SUSFS
++	/* pure RCU lookup: a no-op while no rule has been recorded */
++	susfs_spoof_avd_allowed_rcu(scontext->type, tcontext->type, tclass,
++				    &avd->allowed);
++#endif // #ifdef CONFIG_KSU_SUSFS
+  out:
+ 	read_unlock(&state->ss->policy_rwlock);
+ 	return;
+@@ -1443,6 +1460,22 @@
+ 	if (!typdatum || typdatum->attribute)
+ 		goto out;
+ 
++#ifdef CONFIG_KSU_SUSFS
++	/*
++	 * Three gates, in this order, so this can never touch the boot path:
++	 * 1) the type has to be recorded as hidden -- an empty table (the default)
++	 *    returns here and the code below stays byte-for-byte stock;
++	 * 2) only app processes are filtered; init, zygote and system_server keep
++	 *    seeing every type they could see before;
++	 * 3) the KSU domain lookup walks the caller's cred, so it runs last and
++	 *    only for the rare hidden+app case.
++	 */
++	if (unlikely(susfs_is_sus_type_rcu(typdatum->value)) &&
++			current_uid().val >= 10000 &&
++			!susfs_is_current_ksu_domain())
++		goto out;
++#endif // #ifdef CONFIG_KSU_SUSFS
++
+ 	ctx->type = typdatum->value;
+ 
+ 	rc = mls_context_to_sid(pol, oldc, p, ctx, sidtabp, def_sid);

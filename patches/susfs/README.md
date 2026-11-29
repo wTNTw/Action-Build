@@ -26,6 +26,7 @@
 | `0002-susfs-v2.3.0-zygote-next-mnt-hook.patch` | `fs/namespace.c` 的 `__lookup_mnt()` 增加 zygote_next 绕过钩子 | `CONFIG_KSU_SUSFS_SUS_MOUNT`，`susfs_def.h` 里已有 `TIF_PROC_UMOUNTED_FOR_ZYGOTE_NEXT`/`DEFAULT_KSU_MNT_ID` |
 | `0003-susfs-v2.3.0-no-su-fastpath.patch` | `fs/exec.c`、`fs/stat.c`、`fs/open.c` 快路径 `susfs_is_current_proc_umounted()` → `susfs_is_current_proc_no_su()` | KSU 必须置位 `TIF_PROC_NO_SU` |
 | `0005-susfs-v2.4-sus-type.patch` | 上游 `61fc8b7` 的 susfs 类型记录：`sus_type` / `avd_allowed` 两张 RCU 哈希表与 `susfs_add_sus_type()`、`susfs_is_sus_type_rcu()`、`susfs_add_sus_avd_allowed_by_type()`、`susfs_spoof_avd_allowed_rcu()`（纯数据结构，没有执行点，不改变任何现存行为） | 需要 `linux/hash.h` |
+| `0006-selinux-type-hide-hooks.patch` | 让 `0005` 生效的 4.19 钩子：`ss/services.c` 的 `string_to_context_struct()` 与 `security_compute_av()` / `security_compute_av_user()`。三重门限：先查表（空表立即返回）→ 仅 `uid >= 10000` → 最后才判定 KSU 域 | `CONFIG_KSU_SUSFS` |
 | `0004-susfs-v2.4-uid-filter.patch` | 上游 v2.4 的 `sus_path_uid_filter` / `priority_uid_filter`：`fs/susfs.c`、`susfs.h`、`susfs_def.h`、`block/ioprio.c`、`kernel/sys.c` | 无（`priority` 部分受 `CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER` 控制） |
 
 ## 0004：UID filter（4.19 适配说明）
@@ -46,6 +47,29 @@ BakaSU 2026-11-22 起的内核代码会用到 `CMD_SUSFS_SET_SUS_PATH_UID_FILTER
 目前 KSU 仍固定在 `5d6d1843`（35261）：0004 只是让内核先具备这些接口，行为应当与
 打补丁前一致。验证顺序是“一次只加一个补丁”：先 0004、再 0005、最后 0006，
 全部通过后才取消固定。
+
+## 0006：为什么是三重门限（一次真实事故）
+
+第一版 0006 把 KSU 域判断直接放进 `string_to_context_struct()`，对所有调用者生效。
+刷入后设备卡在 LG logo——失败发生在极早期。根因有两条，都是这个设计造成的：
+
+1. `susfs_is_current_ksu_domain()` 最终会读 `selinux_cred(current_cred())->sid`，在早期
+   凭据还没挂上 SELinux blob 时有空指针风险；
+2. 只要管理器把隐藏类型落盘，系统/zygote 的上下文查找就会被判成 `-EINVAL`。
+
+现在按上游的意图加了门限，顺序也有讲究：
+
+```c
+if (unlikely(susfs_is_sus_type_rcu(typdatum->value)) &&   /* 空表立即返回 */
+    current_uid().val >= 10000 &&                         /* init/zygote/system 不受影响 */
+    !susfs_is_current_ksu_domain())                       /* 只有隐藏+app 才会走到这里 */
+        goto out;
+```
+
+`avd->allowed` 的伪装是纯 RCU 查表：没有记录时就是一次空桶扫描，不改任何判定。
+
+验证方式是"一次只加一个补丁"，每批都真机刷入确认能开机：
+0004（35261 起）→ 0005 → 0006。历史上 35291 那次失败正是跳过了这个逐批验证。
 
 ## 0003 为什么要按 KSU 分支决定
 

@@ -1,36 +1,27 @@
 --- a/security/selinux/ss/services.c
 +++ b/security/selinux/ss/services.c
-@@ -52,6 +52,7 @@
- #include <linux/flex_array.h>
- #include <linux/vmalloc.h>
- #include <net/netlabel.h>
-+#include <linux/cred.h>
- 
- #include "flask.h"
- #include "avc.h"
-@@ -69,6 +70,12 @@
+@@ -69,6 +69,11 @@
  #include "ebitmap.h"
  #include "audit.h"
  
 +#ifdef CONFIG_KSU_SUSFS
 +extern bool susfs_is_sus_type_rcu(u32 type_value);
-+extern bool susfs_is_current_ksu_domain(void);
 +extern void susfs_spoof_avd_allowed_rcu(u32 s_type, u32 t_type, u32 c_type, u32 *avd_allowed);
 +#endif // #ifdef CONFIG_KSU_SUSFS
 +
  /* Policy capability names */
  const char *selinux_policycap_names[__POLICYDB_CAPABILITY_MAX] = {
  	"network_peer_controls",
-@@ -1208,6 +1215,17 @@
+@@ -1208,6 +1213,17 @@
  
  	context_struct_compute_av(policydb, scontext, tcontext, tclass, avd,
  				  NULL);
 +#ifdef CONFIG_KSU_SUSFS
 +	/*
-+	 * Only the userspace query path is spoofed (selinuxfs reports this
-+	 * decision). security_compute_av(), which enforces permissions, must
-+	 * stay untouched: spoofing it made init lose its own permissions and
-+	 * the kernel panicked with "current pid is init!!!".
++	 * Only the userspace query path is spoofed: selinuxfs reports this
++	 * decision back to the caller. security_compute_av(), the enforcement
++	 * path, must stay untouched -- spoofing it made init lose its own
++	 * permissions ("Kernel panic: current pid is init!!!").
 +	 * Pure RCU lookup, a no-op while no rule has been recorded.
 +	 */
 +	susfs_spoof_avd_allowed_rcu(scontext->type, tcontext->type, tclass,
@@ -39,26 +30,71 @@
   out:
  	read_unlock(&state->ss->policy_rwlock);
  	return;
-@@ -1443,6 +1461,22 @@
- 	if (!typdatum || typdatum->attribute)
- 		goto out;
+@@ -3767,3 +3783,26 @@
+ 	return 0;
  
-+#ifdef CONFIG_KSU_SUSFS
-+	/*
-+	 * Three gates, in this order, so this can never touch the boot path:
-+	 * 1) the type has to be recorded as hidden -- an empty table (the default)
-+	 *    returns here and the code below stays byte-for-byte stock;
-+	 * 2) only app processes are filtered; init, zygote and system_server keep
-+	 *    seeing every type they could see before;
-+	 * 3) the KSU domain lookup walks the caller's cred, so it runs last and
-+	 *    only for the rare hidden+app case.
-+	 */
-+	if (unlikely(susfs_is_sus_type_rcu(typdatum->value)) &&
-+			current_uid().val >= 10000 &&
-+			!susfs_is_current_ksu_domain())
-+		goto out;
-+#endif // #ifdef CONFIG_KSU_SUSFS
+ }
 +
- 	ctx->type = typdatum->value;
++#ifdef CONFIG_KSU_SUSFS
++/*
++ * Used by selinux_setprocattr(): an app writing its own context attribute must
++ * not be able to tell that a hidden type exists. This is the only place the
++ * check runs, so ordinary lookups -- init, zygote, system_server and the whole
++ * boot path -- keep stock behaviour.
++ */
++bool susfs_is_sid_type_hidden(struct selinux_state *state, u32 sid)
++{
++	struct context *context;
++	bool hidden = false;
++
++	read_lock(&state->ss->policy_rwlock);
++	if (selinux_initialized(state)) {
++		context = sidtab_search(state->ss->sidtab, sid);
++		if (context)
++			hidden = susfs_is_sus_type_rcu(context->type);
++	}
++	read_unlock(&state->ss->policy_rwlock);
++	return hidden;
++}
++#endif // #ifdef CONFIG_KSU_SUSFS
+--- a/security/selinux/hooks.c
++++ b/security/selinux/hooks.c
+@@ -27,6 +27,7 @@
+ #include <linux/init.h>
+ #include <linux/kd.h>
+ #include <linux/kernel.h>
++#include <linux/cred.h>
+ #include <linux/tracehook.h>
+ #include <linux/errno.h>
+ #include <linux/sched/signal.h>
+@@ -100,6 +101,12 @@
+ #include "ibpkey.h"
+ #include "xfrm.h"
+ #include "netlabel.h"
++
++#ifdef CONFIG_KSU_SUSFS
++extern bool susfs_is_sus_type_rcu(u32 type_value);
++extern bool susfs_is_sid_type_hidden(struct selinux_state *state, u32 sid);
++extern bool susfs_is_current_ksu_domain(void);
++#endif // #ifdef CONFIG_KSU_SUSFS
+ #include "audit.h"
+ #include "avc_ss.h"
  
- 	rc = mls_context_to_sid(pol, oldc, p, ctx, sidtabp, def_sid);
+@@ -6371,6 +6378,17 @@
+ 		}
+ 		error = security_context_to_sid(&selinux_state, value, size,
+ 						&sid, GFP_KERNEL);
++#ifdef CONFIG_KSU_SUSFS
++		/*
++		 * An app probing a hidden type must get the same -EINVAL it would
++		 * get for a type that does not exist. uid >= 10000 keeps init,
++		 * zygote and system_server out of this branch entirely.
++		 */
++		if (!error && sid && current_uid().val >= 10000 &&
++				!susfs_is_current_ksu_domain() &&
++				susfs_is_sid_type_hidden(&selinux_state, sid))
++			return -EINVAL;
++#endif // #ifdef CONFIG_KSU_SUSFS
+ 		if (error == -EINVAL && !strcmp(name, "fscreate")) {
+ 			if (!has_cap_mac_admin(true)) {
+ 				struct audit_buffer *ab;

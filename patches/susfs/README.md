@@ -94,22 +94,23 @@ BakaSU 2026-11-22 起的内核代码会用到 `CMD_SUSFS_SET_SUS_PATH_UID_FILTER
 2. 文件名加入 `INDEX`（顺序即应用顺序）；
 3. 更新本 README 的表格与基线说明。
 
-## 现状：类型隐藏目前是「休眠」的（2026-11-29 实测）
+## 0006 的 manual 集成（为什么要 `ksu_selinux_hide_running`）
 
-真机上核对过，两条独立原因：
+BakaSU 的 `kernel/tools/susfs_compat.mk` 用
+`grep -q ksu_selinux_hide_running $(srctree)/security/selinux/hooks.c` 决定走哪条路：
 
-1. BakaSU 管理器（v4.2.0-rc3）的 SuSFS 页面**没有**“隐藏类型”这一项，只有
-   Path / Kstat / Map / OpenRedirect / PriorityUidFilter / SusPathUidFilter / Standard / Status。
-2. BakaSU 的 `kernel/tools/susfs_compat.mk` 用
-   `grep -q ksu_selinux_hide_running $(srctree)/security/selinux/hooks.c` 判断内核是否集成了
-   “manual hook”。我们的 `hooks.c` 里没有这个符号，所以构建日志没有
-   `susfs_feature_check: selinux_hide manual hook found`，BakaSU 退回 **auto/KernelPatch** 路径。
-   auto 路径只记 av 规则（pstore 里能看到 `susfs_add_sus_avd_allowed_by_type`），
-   **不会**调用 `susfs_add_sus_type`，所以类型表永远是空的，`susfs_is_sid_type_hidden()`
-   永远返回 false —— `0006` 里那段检查目前是死代码（无害，作为 manual 路径的地基留着）。
+- **找到** → 用 manual `selinux_hide`：`ksu_type`/`ksu_allow` 会把类型与 av 规则记进内核
+  （`susfs_add_sus_type` / `susfs_add_sus_avd_allowed_by_type`），并且**由内核负责**
+  `setprocattr` 侧的过滤（BakaSU 在 manual 模式下只自己 patch `selinuxfs` 的
+  `write_op[SEL_ACCESS]`）。
+- **找不到** → 退回 auto/KernelPatch 路径：只记 av 规则，**从不**写类型表，
+  `susfs_is_sid_type_hidden()` 永远是 false。
 
-想真正启用类型隐藏，需要把上游 `hooks.c` 的 manual 集成补上：`extern bool
-ksu_selinux_hide_running`、一份 `susfs_selinux_setprocattr()`（约 150 行，按 4.19 签名改写）、
-`handle_selinux_setprocattr()` 包装，以及在 `selinux_hooks[]` 里替换 `setprocattr` 注册。
-代价是：一旦这个符号出现，BakaSU 就改用 manual 路径，**不再**用现在的 KernelPatch auto hook，
-需要重新验证“隐藏 SELinux 修改”整体仍然有效。
+所以 0006 必须让 `hooks.c` 出现这个符号，并在 `selinux_hooks[]` 里把 `setprocattr`
+换成 `handle_selinux_setprocattr()`：
+`ksu_selinux_hide_running` 为真且 `uid >= 10000` 时，先把请求的 context 解析成 sid，
+命中隐藏类型就返回 `-EINVAL`，否则调原函数。三个门限保证启动路径永远走原路。
+
+注意：这里**没有**照抄上游那份 150 行的 `susfs_selinux_setprocattr()`，而是先解析再调用
+原函数（app 调用者会多解析一次，换取不复制一份 setprocattr 的维护代价）。
+`avd->allowed` 伪装仍未移植（原因见上，它会把 `system_server` 看到的自家权限改错）。

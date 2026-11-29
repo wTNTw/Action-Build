@@ -48,12 +48,18 @@
  #include <linux/tracehook.h>
  #include <linux/errno.h>
  #include <linux/sched/signal.h>
-@@ -100,6 +101,12 @@
+@@ -100,6 +101,18 @@
  #include "ibpkey.h"
  #include "xfrm.h"
  #include "netlabel.h"
 +
 +#ifdef CONFIG_KSU_SUSFS
++/*
++ * BakaSU picks its manual selinux_hide path when this file mentions
++ * ksu_selinux_hide_running (see kernel/tools/susfs_compat.mk), and in that mode
++ * it expects the kernel to do the setprocattr filtering itself.
++ */
++extern bool ksu_selinux_hide_running __read_mostly;
 +extern bool susfs_is_sus_type_rcu(u32 type_value);
 +extern bool susfs_is_sid_type_hidden(struct selinux_state *state, u32 sid);
 +extern bool susfs_is_current_ksu_domain(void);
@@ -61,21 +67,52 @@
  #include "audit.h"
  #include "avc_ss.h"
  
-@@ -6371,6 +6378,17 @@
- 		}
- 		error = security_context_to_sid(&selinux_state, value, size,
- 						&sid, GFP_KERNEL);
+@@ -6470,6 +6483,36 @@
+ 	return error;
+ }
+ 
 +#ifdef CONFIG_KSU_SUSFS
-+		/*
-+		 * An app probing a hidden type must get the same -EINVAL it would
-+		 * get for a type that does not exist. uid >= 10000 keeps init,
-+		 * zygote and system_server out of this branch entirely.
-+		 */
-+		if (!error && sid && current_uid().val >= 10000 &&
-+				!susfs_is_current_ksu_domain() &&
-+				susfs_is_sid_type_hidden(&selinux_state, sid))
++/*
++ * An app must not be able to tell that a hidden selinux type exists: resolving
++ * the context it asked for returns -EINVAL, exactly as for a type that is not
++ * in the policy. The check runs only while the user enabled "hide SELinux
++ * modifications" (ksu_selinux_hide_running) and only for app uids, so init,
++ * zygote, system_server and the whole boot path always go straight through.
++ */
++static int handle_selinux_setprocattr(const char *name, void *value, size_t size)
++{
++	u32 sid = 0;
++
++	if (likely(!ksu_selinux_hide_running) || current_uid().val < 10000)
++		return selinux_setprocattr(name, value, size);
++
++	if (value && size) {
++		char *str = value;
++
++		if (str[0] && str[0] != '\n' &&
++		    !security_context_to_sid(&selinux_state, value, size, &sid,
++					     GFP_KERNEL) &&
++		    sid && !susfs_is_current_ksu_domain() &&
++		    susfs_is_sid_type_hidden(&selinux_state, sid))
 +			return -EINVAL;
++	}
++
++	return selinux_setprocattr(name, value, size);
++}
 +#endif // #ifdef CONFIG_KSU_SUSFS
- 		if (error == -EINVAL && !strcmp(name, "fscreate")) {
- 			if (!has_cap_mac_admin(true)) {
- 				struct audit_buffer *ab;
++
+ static int selinux_ismaclabel(const char *name)
+ {
+ 	return (strcmp(name, XATTR_SELINUX_SUFFIX) == 0);
+@@ -7017,7 +7060,11 @@
+ 	LSM_HOOK_INIT(d_instantiate, selinux_d_instantiate),
+ 
+ 	LSM_HOOK_INIT(getprocattr, selinux_getprocattr),
++#ifdef CONFIG_KSU_SUSFS
++	LSM_HOOK_INIT(setprocattr, handle_selinux_setprocattr),
++#else
+ 	LSM_HOOK_INIT(setprocattr, selinux_setprocattr),
++#endif // #ifdef CONFIG_KSU_SUSFS
+ 
+ 	LSM_HOOK_INIT(ismaclabel, selinux_ismaclabel),
+ 	LSM_HOOK_INIT(secctx_to_secid, selinux_secctx_to_secid),

@@ -48,7 +48,7 @@ index f0ee9cc..26db15c 100644
  				break;
  
 diff --git a/fs/susfs.c b/fs/susfs.c
-index f728f28..3cc46b7 100644
+index f728f28..a584ee0 100644
 --- a/fs/susfs.c
 +++ b/fs/susfs.c
 @@ -21,6 +21,10 @@
@@ -118,15 +118,17 @@ index f728f28..3cc46b7 100644
  /* sus_path */
  #ifdef CONFIG_KSU_SUSFS_SUS_PATH
  DEFINE_STATIC_SRCU(susfs_srcu_sus_path_loop);
-@@ -172,20 +226,454 @@ static void susfs_run_sus_path_loop(void) {
+@@ -172,20 +225,458 @@ static void susfs_run_sus_path_loop(void) {
  	revert_creds(saved);
  }
  
--static inline bool is_i_uid_not_allowed(uid_t i_uid) {
--	return likely(current_uid().val != i_uid);
 +bool susfs_is_uid_allowed_for_sus_path(uid_t uid);
 +
 +
+ static inline bool is_i_uid_not_allowed(uid_t i_uid) {
+ 	return likely(current_uid().val != i_uid);
+ }
+ 
 +/*****************************************/
 +/* sus_path uid filter (bitmap)          */
 +/*****************************************/
@@ -562,8 +564,8 @@ index f728f28..3cc46b7 100644
 +
 +	rcu_read_unlock();
 +	return false;
- }
- 
++}
++
  /* - Please note that path inside /sdcard will be still visible to MediaProvider module,
   *   since the uid of path like /sdcard/TWRP will be the uid of your MediaProvider module.
   */
@@ -579,18 +581,18 @@ index f728f28..3cc46b7 100644
  	if (!susfs_is_current_proc_umounted_app()) {
  		return false;
  	}
-@@ -199,39 +687,24 @@ bool susfs_is_inode_sus_path(struct inode *inode)
+@@ -199,39 +690,24 @@ bool susfs_is_inode_sus_path(struct inode *inode)
  			SUSFS_LOGE("fi || fi->inode.i_mapping is NULL\n");
  			return false;
  		}
 -#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 6, 0)
--		if (unlikely(test_bit(AS_FLAGS_SUS_PATH, &fi->inode.i_state) &&
+ 		if (unlikely(test_bit(AS_FLAGS_SUS_PATH, &fi->inode.i_state) &&
 -			is_i_uid_not_allowed(i_uid_into_vfsuid(idmap, &fi->inode).val)))
 -#elif LINUX_VERSION_CODE >= KERNEL_VERSION(5, 15, 0)
 -		if (unlikely(test_bit(AS_FLAGS_SUS_PATH, &fi->inode.i_state) &&
 -			is_i_uid_not_allowed(i_uid_into_mnt(i_user_ns(&fi->inode), &fi->inode).val)))
 -#else
- 		if (unlikely(test_bit(AS_FLAGS_SUS_PATH, &fi->inode.i_state) &&
+-		if (unlikely(test_bit(AS_FLAGS_SUS_PATH, &fi->inode.i_state) &&
 -			is_i_uid_not_allowed(fi->inode.i_uid.val)))
 -#endif
 +			is_i_uid_not_allowed(fi->inode.i_uid.val) &&
@@ -623,7 +625,7 @@ index f728f28..3cc46b7 100644
  int susfs_get_data_path(struct path *path) {
  	return kern_path("/data", LOOKUP_FOLLOW, path);
  }
-@@ -1126,6 +1599,433 @@ out_copy_to_user:
+@@ -1126,6 +1602,433 @@ out_copy_to_user:
  }
  #endif // #ifdef CONFIG_KSU_SUSFS_SUS_MAP
  
@@ -1057,7 +1059,7 @@ index f728f28..3cc46b7 100644
  /* susfs avc log spoofing */
  DEFINE_STATIC_KEY_FALSE(susfs_is_avc_log_spoofing_enabled);
  
-@@ -1228,6 +2128,11 @@ void susfs_get_enabled_features(void __user **user_info) {
+@@ -1228,6 +2131,11 @@ void susfs_get_enabled_features(void __user **user_info) {
  	if (info->err) goto out_copy_to_user;
  	buf_ptr = info->enabled_features + copied_size;
  #endif
@@ -1233,7 +1235,7 @@ index 2819a07..d41ce5a 100644
  void susfs_set_avc_log_spoofing(void __user **user_info);
  
 diff --git a/include/linux/susfs_def.h b/include/linux/susfs_def.h
-index 95ce81b..6bcc30e 100644
+index 95ce81b..70c9a0a 100644
 --- a/include/linux/susfs_def.h
 +++ b/include/linux/susfs_def.h
 @@ -2,6 +2,8 @@
@@ -1261,19 +1263,19 @@ index 95ce81b..6bcc30e 100644
  
  #define SUSFS_MAX_LEN_PATHNAME 256 // 256 should address many paths already unless you are doing some strange experimental stuff, then set your own desired length
  #define SUSFS_FAKE_CMDLINE_OR_BOOTCONFIG_SIZE 8192 // 8192 is enough I guess
-@@ -63,6 +67,12 @@
+@@ -62,6 +66,12 @@
+ #ifndef FUSE_SUPER_MAGIC
  #define FUSE_SUPER_MAGIC 0x65735546
  #endif
- /*
 +#define SUSFS_APP_STR_BUF_SIZE 65535
 +#define SUSFS_UID_FILTER_MIN_UID 10000
 +#define SUSFS_UID_FILTER_MAX_UID 19999
 +#define SUSFS_UID_FILTER_UID_NUM (SUSFS_UID_FILTER_MAX_UID - SUSFS_UID_FILTER_MIN_UID + 1)
 +#define SUSFS_UID_FILTER_BITMAP_LEN BITS_TO_LONGS(SUSFS_UID_FILTER_UID_NUM)
 +
+ /*
   * inode->i_state => A 'unsigned long' type storing flag 'AS_FLAGS_', bit 1 to 31 is not usable since 6.12
   * nd->state => storing flag 'ND_STATE_'
-  * nd->flags => storing flag 'ND_FLAGS_'
 diff --git a/kernel/sys.c b/kernel/sys.c
 index fc41728..af32423 100644
 --- a/kernel/sys.c

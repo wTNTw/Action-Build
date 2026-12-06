@@ -374,97 +374,47 @@ jobs:
           echo "TELEGRAM_ZIP_NAME=${ZIP_NAME}" >> "$GITHUB_OUTPUT"
           echo "✅ Found kernel zip: ${ZIP_FILE}"
 
+      - name: Checkout Telegram uploader
+        if: success()
+        continue-on-error: true
+        uses: actions/checkout@v6
+        with:
+          path: .telegram-source
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            scripts/telegram_upload.py
+            scripts/requirements-telegram.txt
+
       - name: Publish to Telegram
         if: success()
+        continue-on-error: true
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           TELEGRAM_ZIP: ${{ steps.prepare_tg.outputs.TELEGRAM_ZIP }}
           TELEGRAM_ZIP_NAME: ${{ steps.prepare_tg.outputs.TELEGRAM_ZIP_NAME }}
           KSUVER: ${{ env.KSUVER }}
+          DEVICE: ${{ inputs.FILE }}
+          ZRAM_INPUT: ${{ inputs.ZRAM }}
         run: |
-          if [ -z "$TELEGRAM_BOT_TOKEN" ] || [ -z "$TELEGRAM_CHAT_ID" ]; then
-            echo "TELEGRAM_BOT_TOKEN or TELEGRAM_CHAT_ID not set. Skipping Telegram publish."
+          if [[ -z "$TELEGRAM_BOT_TOKEN" || -z "$TELEGRAM_CHAT_ID" ]]; then
+            echo "Telegram credentials not configured. Skipping publish."
+            exit 0
+          fi
+          if [[ ! -f "$TELEGRAM_ZIP" ]]; then
+            echo "Kernel ZIP not found. Skipping Telegram publish."
             exit 0
           fi
 
-          KERNEL_FILE="$TELEGRAM_ZIP"
-          if [ ! -f "$KERNEL_FILE" ]; then
-            echo "Kernel zip not found: $KERNEL_FILE"
-            exit 0
+          args=()
+          if [[ "$ZRAM_INPUT" == 1* && -d ZRAM-Module ]]; then
+            ZRAM_FILE="ZRAM-Module_${TELEGRAM_ZIP_NAME%.zip}.zip"
+            (cd ZRAM-Module && zip -qr "../${ZRAM_FILE}" ./*)
+            args+=(--zram "$ZRAM_FILE")
           fi
 
-          BUILD_DATE_BEIJING=$(TZ='Asia/Shanghai' date +"%a %b %d %T %Z %Y")
-          DEVICE="${{ inputs.FILE }}"
-          BRANCH="${{ github.ref_name }}"
-
-          escape_mdv2() {
-            printf '%s' "$1" | perl -pe 's{([_*\[\]()~`>#+=|{}.!-])}{\\$1}g'
-          }
-
-          ESC_ZIP=$(escape_mdv2 "${TELEGRAM_ZIP_NAME}")
-          ESC_DEVICE=$(escape_mdv2 "${DEVICE}")
-          ESC_KSU=$(escape_mdv2 "${KSUVER:-NoKernelSU}")
-          ESC_DATE=$(escape_mdv2 "${BUILD_DATE_BEIJING}")
-          ESC_BRANCH=$(escape_mdv2 "${BRANCH}")
-
-          MESSAGE=$(cat <<EOF
-          *BakaSU — LG V60* \\(${ESC_BRANCH}\\)
-          *Device:* \`${ESC_DEVICE}\`
-          *KSU version:* \`${ESC_KSU}\`
-          *Build Date:* \`${ESC_DATE}\`
-          📦 \`${ESC_ZIP}\`
-
-          ⚠️ 提示：
-          • 刷入前请务必备份 boot 等关键分区。
-          • 遇到问题请在群内回复本消息并附上日志。
-          EOF
-          )
-
-          # ZRAM 模块（可选）：与内核装进同一个相册消息发出（同 OnePlus 的 sendMediaGroup）
-          ZRAM_FILE=""
-          if [[ "${{ inputs.ZRAM }}" == 1* ]] && [ -d "./ZRAM-Module" ]; then
-            ZRAM_ZIP_NAME="ZRAM-Module_${TELEGRAM_ZIP_NAME%.zip}.zip"
-            ( cd ZRAM-Module && zip -qr "../${ZRAM_ZIP_NAME}" ./* )
-            if [ -f "${ZRAM_ZIP_NAME}" ]; then
-              ZRAM_FILE="${ZRAM_ZIP_NAME}"
-              echo "✅ ZRAM 模块已打包: ${ZRAM_FILE}"
-            fi
-          fi
-
-          if [ -n "$ZRAM_FILE" ]; then
-            MEDIA_JSON=$(cat <<JSONEOF
-          [
-            {
-              "type": "document",
-              "media": "attach://kernel"
-            },
-            {
-              "type": "document",
-              "media": "attach://zram",
-              "caption": $(printf '%s' "$MESSAGE" | jq -Rs .),
-              "parse_mode": "MarkdownV2"
-            }
-          ]
-          JSONEOF
-          )
-            http_code=$(curl -s -o /tmp/telegram_resp.txt -w "%{http_code}" -X POST "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMediaGroup" \
-              -F chat_id="${TELEGRAM_CHAT_ID}" \
-              -F media="$MEDIA_JSON" \
-              -F kernel=@"${KERNEL_FILE}" \
-              -F zram=@"${ZRAM_FILE}")
-          else
-            echo "使用 sendDocument 发送内核安装包并附带消息..."
-            http_code=$(curl -s -o /tmp/telegram_resp.txt -w "%{http_code}" -X POST "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendDocument" \
-              -F chat_id="${TELEGRAM_CHAT_ID}" \
-              -F document=@"${KERNEL_FILE}" \
-              --form-string "caption=${MESSAGE}" \
-              -F "parse_mode=MarkdownV2")
-          fi
-
-          if [ "$http_code" = "200" ] || [ "$http_code" = "201" ]; then
-            echo "✅ Telegram 发送成功"
-          else
-            echo "❌ Telegram 发送失败，HTTP code: $http_code"
-            sed -n '1,200p' /tmp/telegram_resp.txt || true
-          fi
+          venv="$RUNNER_TEMP/telegram-venv"
+          python3 -m venv "$venv"
+          env -u TELEGRAM_BOT_TOKEN -u TELEGRAM_CHAT_ID "$venv/bin/python" -m pip install -q -r .telegram-source/scripts/requirements-telegram.txt
+          "$venv/bin/python" .telegram-source/scripts/telegram_upload.py lgv60 "$TELEGRAM_ZIP" "${args[@]}"

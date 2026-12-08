@@ -1920,15 +1920,11 @@ jobs:
         run: |
           echo "=== Triggering LG V60 kernel build workflow ==="
           gh workflow run "Build Kernel LG V60.yml" --repo "${{ github.repository }}" --ref "${{ github.ref_name }}" \
-            -f kernel_repo="wTNTw/Resukisu-LG_V60" \
-            -f kernel_branch="lineage-23.2" \
+            -f kernel_repo="wTNTw/kernel_lge_sm8250" \
+            -f kernel_branch="main" \
             -f FILE="timelm" \
             -f SUSFS_CI="${{ github.event.inputs.SUSFS_META != '-1' && github.event.inputs.SUSFS_CI || 'N/A' }}" \
-            -f ksu=true \
-            -f KPM=KPM \
-            -f RE_KERNEL=true \
-            -f NETFILTER=true \
-            -f CCM=true
+            -f susfs=true
           echo "✅ LG V60 workflow triggered successfully"
 
       - name: Check Cache Size Before Save

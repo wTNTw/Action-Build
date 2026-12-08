@@ -20,15 +20,6 @@ on:
           - CI
           - Release
           - N/A
-      KPM:
-        type: choice
-        description: "内核模块实现方式//Kernel module implementation method"
-        required: true
-        default: 'KPM'
-        options:
-          - KPM
-          - KPN
-          - N/A
       kernel_repo:
         type: string
         description: 'Kernel Source Repository'
@@ -50,45 +41,25 @@ on:
         type: string
         description: "管理器分支名(必填)/内置分支名(必填)/自定义版本标识(留空不修改)/回退分支提交哈希版本(留空不修改)//Manager Branch name (Required) / Builtin branch name (Required) / Custom version identifier (Leave blank to not modify) / Rollback branch commit hash version (Leave blank to not modify)"
         required: false
-        default: ''
+        default: 'main/main//'
       ZRAM:
         type: string
         description: "ZRAM(0关闭1开启)/算法名/大小//ZRAM (0: disable, 1: enable) / Algorithm name / Size"
         required: true
-        default: "1/lz4kd/4294967296"
+        default: "1/lz4/4294967296"
       SUFFIX:
         type: string
         description: 'Custom Kernel Suffix (empty=random or -1=disable)'
         required: false
         default: ''
-      ksu:
+      susfs:
         type: boolean
-        description: 'Enable KernelSU (BakaSU-SuSFS)'
-        required: true
-        default: true
-      NETFILTER:
-        type: boolean
-        description: 'Enable Network Extensions (NETFILTER)?'
-        required: true
-        default: true
-      CCM:
-        type: boolean
-        description: 'Enable Network Congestion Control (BBRv1+ECN)? (SAFE)'
-        required: true
-        default: true
-      UNICODE_BYPASS:
-        type: boolean
-        description: "是否添加Unicode不可见字码点绕过读取漏洞修复？//Add patch for Unicode invisible code point read bypass vulnerability?"
+        description: "是否内置 SUSFS（KernelSU/BakaSU 始终内置）//Build SUSFS into the kernel (KernelSU is always built in)"
         required: true
         default: true
       NOMOUNT:
         type: boolean
         description: "是否内置 NoMount（VFS 路径重定向，替代 OverlayFS/MagicMount）？需在设备侧另装同版本 NoMount 模块 ZIP//Integrate NoMount (VFS path redirection) into the kernel? Requires the matching NoMount module ZIP on device"
-        required: true
-        default: true
-      RE_KERNEL:
-        type: boolean
-        description: 'Enable Re:Kernel?'
         required: true
         default: true
       ipv6_nat:
@@ -99,7 +70,7 @@ on:
 
 jobs:
   build:
-    name: Build Kernel for ${{ inputs.FILE }} (${{ inputs.ksu && 'KSU' || 'NoKSU' }})${{ startsWith(inputs.ZRAM, '1/') && ' [ZRAM]' || '' }}
+    name: Build Kernel for ${{ inputs.FILE }}${{ startsWith(inputs.ZRAM, '1/') && ' [ZRAM]' || '' }}
     runs-on: ubuntu-latest
     
     steps:
@@ -199,15 +170,11 @@ jobs:
       
       - name: Build Kernel
         env:
-          KPM_OPTION: ${{ inputs.KPM }}
           KSU_META: ${{ inputs.KSU_META }}
-          RE_KERNEL: ${{ inputs.RE_KERNEL }}
-          NETFILTER: ${{ inputs.NETFILTER }}
+          SUSFS: ${{ inputs.susfs }}
           BUILD_TIME: ${{ inputs.BUILD_TIME }}
           SUFFIX: ${{ inputs.SUFFIX }}
-          CCM: ${{ inputs.CCM }}
           IPV6_NAT: ${{ inputs.ipv6_nat }}
-          UNICODE_BYPASS: ${{ inputs.UNICODE_BYPASS }}
           NOMOUNT: ${{ inputs.NOMOUNT }}
           ABI_REPORT: ${{ github.workspace }}/abi-report.txt
           GITHUB_TOKEN: ${{ github.token }}
@@ -216,13 +183,7 @@ jobs:
           ls -la arch/arm64/configs/ | grep defconfig || echo "ERROR: No defconfig found!"
           
           echo "=== Building Kernel ==="
-          if [ "${{ inputs.ksu }}" == "true" ]; then
-            echo "Building with KernelSU..."
-            bash build.sh ${{ inputs.FILE }} ksu
-          else
-            echo "Building without KernelSU..."
-            bash build.sh ${{ inputs.FILE }}
-          fi
+          bash build.sh ${{ inputs.FILE }} ksu
       
       - name: Prepare ZRAM module
         id: zram_prepare
@@ -250,7 +211,7 @@ jobs:
           echo "内核版本(2位): ${KERNEL_VERSION}"
           echo "upload=true" >> "$GITHUB_OUTPUT"
       - name: Download Latest SUSFS Module from CI
-        if: ${{ inputs.ksu && inputs.SUSFS_CI == 'CI' }}
+        if: ${{ inputs.susfs && inputs.SUSFS_CI == 'CI' }}
         continue-on-error: true
         run: |
           mkdir -p ./anykernel
@@ -271,7 +232,7 @@ jobs:
           fi
 
       - name: Download Latest SUSFS Module from Release
-        if: ${{ inputs.ksu && inputs.SUSFS_CI == 'Release' }}
+        if: ${{ inputs.susfs && inputs.SUSFS_CI == 'Release' }}
         continue-on-error: true
         run: |
           mkdir -p ./anykernel
@@ -279,7 +240,6 @@ jobs:
           cp /tmp/ksu_module_susfs_1.5.2+_Release.zip ./anykernel/
 
       - name: Download BakaSU Manager APK
-        if: ${{ inputs.ksu }}
         continue-on-error: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -338,7 +298,7 @@ jobs:
       - name: Upload Artifacts
         uses: actions/upload-artifact@v6
         with:
-          name: ${{ inputs.ksu && format('LG_V60_BakaSU_{0}', env.KSUVER) || 'NoKernelSU_LG_V60' }}_AnyKernel3
+          name: LG_V60_BakaSU_${{ env.KSUVER }}_AnyKernel3
           path: anykernel/*
           if-no-files-found: error
 

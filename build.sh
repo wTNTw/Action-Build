@@ -118,6 +118,7 @@ IPV6_NAT_ENABLE=${IPV6_NAT:-false}
 UNICODE_BYPASS_ENABLE=${UNICODE_BYPASS:-false}
 NOMOUNT_ENABLE=${NOMOUNT:-false}
 NOMOUNT_REF=latest
+SUSFS_ENABLE=${SUSFS:-true}
 
 # droid_spaces 及其细分开关已于 2026-09-10 整体移除。容器真正缺的是 IPC
 # namespace，而在这棵内核树上拿 IPC ns 必须打开 SYSVIPC 或 POSIX_MQUEUE，
@@ -140,6 +141,7 @@ echo "CCM: $CCM_ENABLE"
 echo "IPV6_NAT: $IPV6_NAT_ENABLE"
 echo "UNICODE_BYPASS: $UNICODE_BYPASS_ENABLE"
 echo "NOMOUNT: $NOMOUNT_ENABLE (ref: $NOMOUNT_REF)"
+echo "SUSFS: $SUSFS_ENABLE"
 
 echo "TARGET_DEVICE: $TARGET_DEVICE"
 
@@ -157,6 +159,12 @@ if [ -d "$LG60_PATCH_DIR" ]; then
     for lg60_patch in "$LG60_PATCH_DIR"/*.patch; do
         [ -e "$lg60_patch" ] || continue
         case "$(basename "$lg60_patch")" in
+            0002-*|0003-*)
+                if [ "$SUSFS_ENABLE" != "true" ]; then
+                    echo "  skip $(basename "$lg60_patch"): SUSFS disabled"
+                    continue
+                fi
+                ;;
             0005-*)
                 if [ "$IPV6_NAT_ENABLE" != "true" ]; then
                     echo "  skip $(basename "$lg60_patch"): IPV6_NAT disabled"
@@ -227,7 +235,7 @@ if [ $KSU_ENABLE -eq 1 ]; then
                 https://github.com/Baka-SU/BakaSU.git KernelSU
             git -C KernelSU checkout --detach "$SU_SHA"
         fi
-        if [ "$LG60_EVOX" = true ] && [ -f KernelSU/kernel/Kconfig ]; then
+        if [ "$LG60_EVOX" = true ] && [ "$SUSFS_ENABLE" = true ] && [ -f KernelSU/kernel/Kconfig ]; then
             # SUSFS 与 MANUAL_HOOK 在 BakaSU 里是同一个 choice。改成"手动 hook
             # + SUSFS 子选项"，让 init.rc 注入走 AUTO_INITRC_HOOK 的 LSM 路径
             # （SUSFS 分支的 inline ksys_read 注入在 4.19 上不生效，会让
@@ -475,10 +483,13 @@ if [ $KSU_ENABLE -eq 1 ]; then
         # KSU_SUSFS 是同一个 choice，会把 SUSFS 顶掉）。
         scripts/config --file out/.config \
             -e KSU \
-            -e THREAD_INFO_IN_TASK \
-            -e KSU_SUSFS \
-            -e TMPFS_XATTR \
-            -e TMPFS_POSIX_ACL
+            -e THREAD_INFO_IN_TASK
+        if [ "$SUSFS_ENABLE" = true ]; then
+            scripts/config --file out/.config \
+                -e KSU_SUSFS \
+                -e TMPFS_XATTR \
+                -e TMPFS_POSIX_ACL
+        fi
     else
         scripts/config --file out/.config \
             -e KSU \

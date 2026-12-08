@@ -22,6 +22,8 @@ filename order and aborts if a patch no longer applies.
 | `FILE` | Only `timelm`; this tree has no `nethunter` defconfig. |
 | `kernel_repo` / `kernel_branch` | Used for the checkout. |
 | `susfs` | `true`: apply 0002/0003 and build SUSFS. `false`: skip those patches, keep BakaSU manual hooks, build without SUSFS. |
+| `droidspaces` | `true`: apply 0006 and merge `timelm-droidspaces.config`. `false`: skip both; the kernel keeps the stock namespace/ZRAM ABI without the container options. |
+| `bbg` | `true`: clone Baseband-guard at the pinned commit and build it as an LSM (`CONFIG_BBG=y`, `CONFIG_LSM` gains `baseband_guard`). Measured 0/1327 ABI mismatches on this tree. |
 | `SUSFS_CI` | Attaches the SUSFS module ZIP from CI/Release when `susfs` is on (or none). |
 | `NOMOUNT` | Integrates the latest NoMount release (resolved per build). |
 | `ipv6_nat` | Applies `0005-ipv6-nat-iptables.patch`; with `false` the IPv6 NAT config lines are absent but the build still works (0006 lives in its own fragment). |
@@ -32,6 +34,20 @@ filename order and aborts if a patch no longer applies.
 `NETFILTER`, `CCM`, `RE_KERNEL`, `KPM` and `UNICODE_BYPASS` were removed from
 this workflow: `build.sh` forced them off for the LG V60 tree, and `0007`
 applies the Unicode fix unconditionally.
+
+## Baseband-guard (BBG, optional)
+
+`build.sh` clones `vc-teahouse/Baseband-guard` at `48d9fdea` and integrates it
+with the modern LSM infrastructure this tree already has (`DEFINE_LSM` and LSM
+blobs), so no SELinux source patch is needed. It adds:
+
+- `security/baseband-guard` symlink and `obj-$(CONFIG_BBG) += ...`
+- `source "security/baseband-guard/Kconfig"` and `baseband_guard` in the
+  `CONFIG_LSM` default list
+- `CONFIG_BBG=y`
+
+The ABI gate reports `mismatched 0 / 1327` with BBG enabled. The workflow input
+is `bbg` (default `false`).
 
 ## Droidspaces support (0006)
 

@@ -57,6 +57,16 @@ on:
         description: "是否内置 SUSFS（KernelSU/BakaSU 始终内置）//Build SUSFS into the kernel (KernelSU is always built in)"
         required: true
         default: true
+      droidspaces:
+        type: boolean
+        description: "是否添加轻量级Linux容器支持(DroidSpaces)？//Add lightweight Linux container support (DroidSpaces)?"
+        required: true
+        default: true
+      bbg:
+        type: boolean
+        description: "是否启用关键分区写入保护模块(BBG)？//Enable critical partition write protection module (BBG)?"
+        required: true
+        default: false
       NOMOUNT:
         type: boolean
         description: "是否内置 NoMount（VFS 路径重定向，替代 OverlayFS/MagicMount）？需在设备侧另装同版本 NoMount 模块 ZIP//Integrate NoMount (VFS path redirection) into the kernel? Requires the matching NoMount module ZIP on device"
@@ -70,7 +80,7 @@ on:
 
 jobs:
   build:
-    name: Build Kernel for ${{ inputs.FILE }}${{ startsWith(inputs.ZRAM, '1/') && ' [ZRAM]' || '' }}
+    name: Build Kernel for ${{ inputs.FILE }}${{ inputs.droidspaces && ' [DS]' || '' }}${{ inputs.bbg && ' [BBG]' || '' }}${{ startsWith(inputs.ZRAM, '1/') && ' [ZRAM]' || '' }}
     runs-on: ubuntu-latest
     
     steps:
@@ -172,6 +182,8 @@ jobs:
         env:
           KSU_META: ${{ inputs.KSU_META }}
           SUSFS: ${{ inputs.susfs }}
+          DROIDSPACES: ${{ inputs.droidspaces }}
+          BBG: ${{ inputs.bbg }}
           BUILD_TIME: ${{ inputs.BUILD_TIME }}
           SUFFIX: ${{ inputs.SUFFIX }}
           IPV6_NAT: ${{ inputs.ipv6_nat }}

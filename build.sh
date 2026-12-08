@@ -119,6 +119,9 @@ UNICODE_BYPASS_ENABLE=${UNICODE_BYPASS:-false}
 NOMOUNT_ENABLE=${NOMOUNT:-false}
 NOMOUNT_REF=latest
 SUSFS_ENABLE=${SUSFS:-true}
+DROIDSPACES_ENABLE=${DROIDSPACES:-true}
+BBG_ENABLE=${BBG:-false}
+BBG_REF=${BBG_REF:-48d9fdea643bcb41d204541400e9d8656b97a54f}
 
 # droid_spaces 及其细分开关已于 2026-09-10 整体移除。容器真正缺的是 IPC
 # namespace，而在这棵内核树上拿 IPC ns 必须打开 SYSVIPC 或 POSIX_MQUEUE，
@@ -142,6 +145,8 @@ echo "IPV6_NAT: $IPV6_NAT_ENABLE"
 echo "UNICODE_BYPASS: $UNICODE_BYPASS_ENABLE"
 echo "NOMOUNT: $NOMOUNT_ENABLE (ref: $NOMOUNT_REF)"
 echo "SUSFS: $SUSFS_ENABLE"
+echo "DROIDSPACES: $DROIDSPACES_ENABLE"
+echo "BBG: $BBG_ENABLE"
 
 echo "TARGET_DEVICE: $TARGET_DEVICE"
 
@@ -159,6 +164,12 @@ if [ -d "$LG60_PATCH_DIR" ]; then
     for lg60_patch in "$LG60_PATCH_DIR"/*.patch; do
         [ -e "$lg60_patch" ] || continue
         case "$(basename "$lg60_patch")" in
+            0006-*)
+                if [ "$DROIDSPACES_ENABLE" != "true" ]; then
+                    echo "  skip $(basename "$lg60_patch"): DroidSpaces disabled"
+                    continue
+                fi
+                ;;
             0002-*|0003-*)
                 if [ "$SUSFS_ENABLE" != "true" ]; then
                     echo "  skip $(basename "$lg60_patch"): SUSFS disabled"
@@ -201,6 +212,40 @@ if [ -f arch/arm64/configs/vendor/timelm-bakasu.config ]; then
     RE_KERNEL_ENABLE=false
     NETFILTER_ENABLE=false
     CCM_ENABLE=false
+fi
+
+# ==========================================================
+# BBG (Baseband-guard, optional)
+# ----------------------------------------------------------
+# A small LSM that blocks writes to protected partitions. This tree has the
+# modern DEFINE_LSM/blob infrastructure, so no SELinux source patch is needed:
+# only a symlink, the security Makefile/Kconfig entries and CONFIG_LSM.
+# ==========================================================
+if [ "$BBG_ENABLE" = true ]; then
+    echo "Integrating Baseband-guard ($BBG_REF)..."
+    if [ ! -d Baseband-guard/.git ]; then
+        git clone --filter=blob:none --no-checkout --quiet \
+            https://github.com/vc-teahouse/Baseband-guard.git Baseband-guard
+    fi
+    if ! git -C Baseband-guard cat-file -e "${BBG_REF}^{commit}" 2>/dev/null; then
+        git -C Baseband-guard fetch --depth 1 origin "$BBG_REF"
+    fi
+    git -C Baseband-guard checkout --detach --quiet "$BBG_REF"
+    ln -sfn ../Baseband-guard security/baseband-guard
+    grep -qs 'baseband-guard/' security/Makefile || \
+        echo 'obj-$(CONFIG_BBG) += baseband-guard/' >> security/Makefile
+    python3 - <<'PYEOF'
+from pathlib import Path
+p = Path('security/Kconfig')
+s = p.read_text()
+line = 'source "security/baseband-guard/Kconfig"'
+if line not in s:
+    idx = s.rfind('\nendmenu')
+    s = s[:idx] + '\n' + line + s[idx:]
+    p.write_text(s)
+PYEOF
+    sed -i '/^config LSM$/,/^help$/{ /^[[:space:]]*default/ { /baseband_guard/! s/selinux/selinux,baseband_guard/ } }' security/Kconfig
+    echo "  BBG source linked and CONFIG_LSM updated"
 fi
 
 if [ $KSU_ENABLE -eq 1 ]; then
@@ -420,12 +465,18 @@ if [ "$LG60_EVOX" = true ]; then
     make $MAKE_ARGS vendor/timelm-bakasu.config
     # Droidspaces core options live in their own fragment so patch 0006 does
     # not depend on whether the IPv6 NAT patch (0005) was applied.
-    if [ -f arch/arm64/configs/vendor/timelm-droidspaces.config ]; then
+    if [ "$DROIDSPACES_ENABLE" = true ] && [ -f arch/arm64/configs/vendor/timelm-droidspaces.config ]; then
         make $MAKE_ARGS vendor/timelm-droidspaces.config
     fi
     make $MAKE_ARGS olddefconfig
+    if [ "$BBG_ENABLE" = true ]; then
+        scripts/config --file out/.config -e BBG
+    fi
 else
     make $MAKE_ARGS ${TARGET_DEVICE}_defconfig
+    if [ "$BBG_ENABLE" = true ]; then
+        scripts/config --file out/.config -e BBG
+    fi
 fi
 
 # ==========================================================

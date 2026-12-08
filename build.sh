@@ -157,12 +157,6 @@ if [ -d "$LG60_PATCH_DIR" ]; then
     for lg60_patch in "$LG60_PATCH_DIR"/*.patch; do
         [ -e "$lg60_patch" ] || continue
         case "$(basename "$lg60_patch")" in
-            0004-*)
-                if [ "$UNICODE_BYPASS_ENABLE" != "true" ]; then
-                    echo "  skip $(basename "$lg60_patch"): UNICODE_BYPASS disabled"
-                    continue
-                fi
-                ;;
             0005-*)
                 if [ "$IPV6_NAT_ENABLE" != "true" ]; then
                     echo "  skip $(basename "$lg60_patch"): IPV6_NAT disabled"
@@ -179,7 +173,6 @@ if [ -d "$LG60_PATCH_DIR" ]; then
                  0001-*) [ -f arch/arm64/configs/vendor/timelm-bakasu.config ] ;;
                  0002-*) grep -qs 'SUSFS_VERSION "v2.4.0"' include/linux/susfs.h ;;
                  0003-*) grep -qs '^CONFIG_KSU_MANUAL_HOOK=y' arch/arm64/configs/vendor/timelm-bakasu.config ;;
-                 0004-*) ! grep -qs 'static void ignore_init' fs/unicode/mkutf8data.c ;;
                  0005-*) grep -qs '^CONFIG_IP6_NF_NAT=y' arch/arm64/configs/vendor/timelm-bakasu.config ;;
                  *) false ;;
                esac; }; then

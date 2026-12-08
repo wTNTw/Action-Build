@@ -8,6 +8,7 @@ These two patches turn an unmodified Evolution X `bka` tree
 | 1 | `0001-bakasu-ed3c9830-manual-hooks.patch` | BakaSU `ed3c9830` as a pinned submodule, the manual-hook sites, and `arch/arm64/configs/vendor/timelm-bakasu.config` |
 | 2 | `0002-susfs-v2.4.0.patch` | SUSFS `v2.4.0` inline hooks, uid filters, sus-type/AV tables, the 4.19 RCU fixes and the `open_redirect` fresh-file fix |
 | 3 | `0003-manual-hook-with-susfs.patch` | select `KSU_MANUAL_HOOK` + `AUTO_*_HOOK` together with SUSFS; build.sh then moves `KSU_SUSFS` out of BakaSU's choice and adds the missing `ksu_init_rc_hook` key |
+| 4 | `0005-ipv6-nat-iptables.patch` | IPv6 NAT through the legacy ip6tables backend; ABI-neutral. NF_TABLES is deliberately excluded (breaks 192/1327 stock symbol CRCs) |
 
 `build.sh` applies them from `./lgv60_patches/` (downloaded by the workflow) in
 filename order and aborts if a patch no longer applies.
@@ -52,3 +53,13 @@ files are applied, SUSFS reports v2.4.0.
   (fake seqno, hidden types) while root sees the real policy.
 - NoMount: built-in loads ("Key type nomount registered"), latest metamodule
   installed, `nm rule add` redirects and UID-scoped rules verified.
+
+## Unicode invisible-codepoint bypass: not implemented
+
+The upstream-style fix (remove `ignore_init()` from `fs/unicode/mkutf8data.c` and
+ship a regenerated `utf8data.h`) does **not** work on this tree: regenerating the
+header from UCD 12.1.0 with that change produced a byte-identical table, and the
+on-device casefold test still collapsed `a<U+200B>b` to `ab`. The upstream patch's
+pre-generated header targets a different base and does not apply. A working port
+needs the ignore entries to be re-encoded (identity instead of the empty mapping)
+and the resulting table validated; that is still open.

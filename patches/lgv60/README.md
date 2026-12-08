@@ -10,6 +10,7 @@ These two patches turn an unmodified Evolution X `bka` tree
 | 3 | `0003-manual-hook-with-susfs.patch` | select `KSU_MANUAL_HOOK` + `AUTO_*_HOOK` together with SUSFS; build.sh then moves `KSU_SUSFS` out of BakaSU's choice and adds the missing `ksu_init_rc_hook` key |
 | 4 | `0005-ipv6-nat-iptables.patch` | IPv6 NAT through the legacy ip6tables backend; ABI-neutral. NF_TABLES is deliberately excluded (breaks 192/1327 stock symbol CRCs) |
 | 5 | `0006-droidspaces-abi-padding.patch` | Droidspaces core options (SYSVIPC/POSIX mqueue, IPC/PID/UTS/USER/NET namespaces, seccomp, devtmpfs, overlayfs, cgroup v1, veth/bridge/iptables NAT, macvlan) plus the ABI padding that keeps the stock vendor-module CRCs intact |
+| 6 | `0007-unicode-invisible-codepoints.patch` | Keep Default_Ignorable_Code_Point in UTF-8 normalization (remove `ignore_init()`, ship the regenerated UCD 12.1.0 `utf8data.h`); ABI-neutral, verified on ext4 casefold |
 
 `build.sh` applies them from `./lgv60_patches/` (downloaded by the workflow) in
 filename order and aborts if a patch no longer applies.
@@ -86,12 +87,22 @@ files are applied, SUSFS reports v2.4.0.
 - NoMount: built-in loads ("Key type nomount registered"), latest metamodule
   installed, `nm rule add` redirects and UID-scoped rules verified.
 
-## Unicode invisible-codepoint bypass: not implemented
+## Unicode invisible-codepoint bypass (0007)
 
-The upstream-style fix (remove `ignore_init()` from `fs/unicode/mkutf8data.c` and
-ship a regenerated `utf8data.h`) does **not** work on this tree: regenerating the
-header from UCD 12.1.0 with that change produced a byte-identical table, and the
-on-device casefold test still collapsed `a<U+200B>b` to `ab`. The upstream patch's
-pre-generated header targets a different base and does not apply. A working port
-needs the ignore entries to be re-encoded (identity instead of the empty mapping)
-and the resulting table validated; that is still open.
+`fs/unicode/mkutf8data.c` mapped every `Default_Ignorable_Code_Point` to an
+empty decomposition, so ext4 casefold treated `a<U+200B>b`, `a<U+200C>b` and
+`a<U+FEFF>b` as `ab`. The patch removes `ignore_init()` and ships the table
+regenerated from UCD 12.1.0 (`utf8data[64256]` -> `utf8data[64080]`).
+
+Verified on device with a loop-mounted ext4 casefold image (`chattr +F`):
+
+```
+ab
+a e2 80 8b b   (U+200B)
+a e2 80 8c b   (U+200C)
+a ef bb bf b   (U+FEFF)
+A
+```
+
+All names stay distinct, and the ABI gate stays at `mismatched 0 / 1327`.
+The UCD `*.txt` files are not committed; only the regenerated header is.

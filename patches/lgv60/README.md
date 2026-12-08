@@ -15,6 +15,22 @@ These two patches turn an unmodified Evolution X `bka` tree
 `build.sh` applies them from `./lgv60_patches/` (downloaded by the workflow) in
 filename order and aborts if a patch no longer applies.
 
+## Workflow inputs on this tree
+
+| Input | Effect |
+|-------|--------|
+| `FILE` | Only `timelm`; this tree has no `nethunter` defconfig. |
+| `kernel_repo` / `kernel_branch` | Used for the checkout. |
+| `ksu` | Builds with/without BakaSU. |
+| `SUSFS_CI` | Attaches the SUSFS module ZIP from CI/Release (or none). |
+| `NOMOUNT` | Integrates the latest NoMount release (resolved per build). |
+| `ipv6_nat` | Applies `0005-ipv6-nat-iptables.patch`; with `false` the IPv6 NAT config lines are absent but the build still works (0006 lives in its own fragment). |
+| `BUILD_TIME` / `SUFFIX` | Build timestamp / ZIP filename suffix. `SUFFIX` does not change the kernel release string. |
+| `KSU_META` | Manager branch is only a fallback when the pinned KernelSU checkout is missing; the custom tag and manual hash still apply. |
+| `ZRAM` | Only controls the userspace ZRAM module and its config.prop. The kernel zram is built-in; this tree has `lzo`, `lz4` and `zstd` (no `lz4kd`, no `lz4hc`). The switch `0` just drops the module ZIP. |
+| `NETFILTER` / `CCM` / `RE_KERNEL` / `KPM` | Forced off for the LG V60 tree in `build.sh`; accepted but ignored. |
+| `UNICODE_BYPASS` | Ignored: the regeneration block is skipped for this tree and the fix is always applied by `0007`. |
+
 ## Droidspaces support (0006)
 
 `CONFIG_SYSVIPC` and `CONFIG_POSIX_MQUEUE` add fields to `struct task_struct`

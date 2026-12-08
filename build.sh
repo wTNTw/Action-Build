@@ -410,6 +410,11 @@ if [ "$LG60_EVOX" = true ]; then
     make $MAKE_ARGS vendor/kona-perf_defconfig
     make $MAKE_ARGS vendor/timelm.config
     make $MAKE_ARGS vendor/timelm-bakasu.config
+    # Droidspaces core options live in their own fragment so patch 0006 does
+    # not depend on whether the IPv6 NAT patch (0005) was applied.
+    if [ -f arch/arm64/configs/vendor/timelm-droidspaces.config ]; then
+        make $MAKE_ARGS vendor/timelm-droidspaces.config
+    fi
     make $MAKE_ARGS olddefconfig
 else
     make $MAKE_ARGS ${TARGET_DEVICE}_defconfig

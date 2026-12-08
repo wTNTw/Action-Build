@@ -33,14 +33,14 @@ on:
         type: string
         description: 'Kernel Source Repository'
         required: true
-        default: 'wTNTw/Resukisu-LG_V60'
+        default: 'wTNTw/kernel_lge_sm8250'
       kernel_branch:
         type: string
         description: 'Kernel Source Branch'
         required: true
-        default: 'lineage-23.2'
-      # LG V60 的 SUSFS 已内置在 wTNTw/Resukisu-LG_V60 内核源码里（不像 OnePlus 那样
-      # clone susfs4ksu 打补丁），没有补丁可回退；这里只提供 SUSFS 模块的下载方向。
+        default: 'main'
+      # 内核取自 Evolution X 树（wTNTw/kernel_lge_sm8250），BakaSU 与 SUSFS 2.4.0
+      # 由本仓库 patches/lgv60 的两份补丁在构建时应用；NoMount 每次构建解析最新版。
       BUILD_TIME:
         type: string
         description: 'Custom Build Time (F=UTCT or -1=disable)'
@@ -121,27 +121,27 @@ jobs:
           echo "=== Downloaded build.sh ==="
           ls -lh build.sh
 
-      - name: Download SUSFS Patches
+      - name: Build host dtc for Evolution X device trees
         run: |
-          # SUSFS 内核侧升级补丁随本仓库维护，清单见 patches/susfs/INDEX
+          # The in-tree dtc rejects some kona-timelm overlay labels; EvoX builds
+          # use the LineageOS/AOSP dtc through DTC_EXT.
+          git clone --depth 1 --single-branch --branch lineage-23.2 \
+            https://github.com/LineageOS/android_external_dtc.git /tmp/lineage-dtc
+          make -C /tmp/lineage-dtc NO_YAML=1 NO_PYTHON=1 -j2 dtc
+          echo "DTC_EXT=/tmp/lineage-dtc/dtc" >> "$GITHUB_ENV"
+          /tmp/lineage-dtc/dtc --version
+
+      - name: Download LG V60 kernel patches
+        run: |
           BRANCH="${{ github.ref_name }}"
-          mkdir -p susfs_patches
-          if ! curl -fsSL -o /tmp/susfs-index \
-            "https://raw.githubusercontent.com/wTNTw/Action-Build/$BRANCH/patches/susfs/INDEX"; then
-            echo "分支 $BRANCH 上没有 SUSFS 补丁清单，跳过（SUSFS 保持内核自带版本）"
-            rmdir susfs_patches 2>/dev/null || true
-            exit 0
-          fi
-          while IFS= read -r line; do
-            case "$line" in ''|'#'*) continue ;; esac
-            name=$(printf '%s' "$line" | tr -d '\r' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
-            [ -n "$name" ] || continue
-            echo "=== Downloading $name ==="
-            curl -fsSL -o "susfs_patches/$name" \
-              "https://raw.githubusercontent.com/wTNTw/Action-Build/$BRANCH/patches/susfs/$name"
-          done < /tmp/susfs-index
-          ls -l susfs_patches
-      
+          mkdir -p lgv60_patches
+          for name in 0001-bakasu-ed3c9830-manual-hooks.patch 0002-susfs-v2.4.0.patch; do
+            echo "=== $name ==="
+            curl -fsSL -o "lgv60_patches/$name" \
+              "https://raw.githubusercontent.com/wTNTw/Action-Build/$BRANCH/patches/lgv60/$name"
+          done
+          ls -l lgv60_patches
+
       - name: Parse ZRAM option
         id: zram_opt
         run: |

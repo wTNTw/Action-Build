@@ -1,0 +1,226 @@
+diff --git a/.gitmodules b/.gitmodules
+new file mode 100644
+index 000000000..df486fca7
+--- /dev/null
++++ b/.gitmodules
+@@ -0,0 +1,3 @@
++[submodule "KernelSU"]
++	path = KernelSU
++	url = https://github.com/Baka-SU/BakaSU.git
+diff --git a/arch/arm64/configs/vendor/timelm-bakasu.config b/arch/arm64/configs/vendor/timelm-bakasu.config
+new file mode 100644
+index 000000000..4dbd70296
+--- /dev/null
++++ b/arch/arm64/configs/vendor/timelm-bakasu.config
+@@ -0,0 +1,10 @@
++CONFIG_KSU=y
++CONFIG_KSU_MANUAL_HOOK=y
++CONFIG_KSU_MANUAL_HOOK_AUTO_SETUID_HOOK=y
++CONFIG_KSU_MANUAL_HOOK_AUTO_INITRC_HOOK=y
++CONFIG_KSU_MANUAL_HOOK_AUTO_INPUT_HOOK=y
++# CONFIG_KSU_TRACEPOINT_HOOK is not set
++# CONFIG_KSU_SUSFS is not set
++# CONFIG_KSU_DEBUG is not set
++# CONFIG_KSU_TOOLKIT_SUPPORT is not set
++# CONFIG_KSU_MULTI_MANAGER_SUPPORT is not set
+diff --git a/drivers/Kconfig b/drivers/Kconfig
+index 1becc393f..4a7c422be 100644
+--- a/drivers/Kconfig
++++ b/drivers/Kconfig
+@@ -236,4 +236,6 @@ source "drivers/energy_model/Kconfig"
+ 
+ source "drivers/gud/Kconfig"
+ 
++source "drivers/kernelsu/Kconfig"
++
+ endmenu
+diff --git a/drivers/Makefile b/drivers/Makefile
+index 38ce8b5a3..a5f26a1b0 100644
+--- a/drivers/Makefile
++++ b/drivers/Makefile
+@@ -198,3 +198,5 @@ ifeq ($(CONFIG_TRUSTONIC_TEE),y)
+ obj-$(CONFIG_TRUSTONIC_TEE) += gud/
+ endif
+ 
++
++obj-$(CONFIG_KSU) += kernelsu/
+diff --git a/drivers/kernelsu b/drivers/kernelsu
+new file mode 120000
+index 000000000..9e51d0d62
+--- /dev/null
++++ b/drivers/kernelsu
+@@ -0,0 +1 @@
++../KernelSU/kernel
+\ No newline at end of file
+diff --git a/fs/exec.c b/fs/exec.c
+index d19b1ab10..624faeee6 100644
+--- a/fs/exec.c
++++ b/fs/exec.c
+@@ -1761,6 +1761,14 @@ static int exec_binprm(struct linux_binprm *bprm)
+ 	return ret;
+ }
+ 
++#ifdef CONFIG_KSU_MANUAL_HOOK
++extern int ksu_handle_execveat(int *fd, struct filename **filename,
++			       void *argv, void *envp, int *flags);
++extern int ksu_handle_post_execveat(int *fd, struct filename **filename,
++				    void *argv, void *envp, int *flags,
++				    int *retval);
++#endif
++
+ /*
+  * sys_execve() executes a new program.
+  */
+@@ -1777,6 +1785,12 @@ static int __do_execve_file(int fd, struct filename *filename,
+ 	if (IS_ERR(filename))
+ 		return PTR_ERR(filename);
+ 
++#ifdef CONFIG_KSU_MANUAL_HOOK
++	/* do_execve_file() supplies a file without a filename. */
++	if (filename)
++		ksu_handle_execveat(&fd, &filename, &argv, &envp, &flags);
++#endif
++
+ 	/*
+ 	 * We move the actual failure in case of RLIMIT_NPROC excess from
+ 	 * set*uid() to execve() because too many poorly written programs
+@@ -1902,8 +1916,13 @@ static int __do_execve_file(int fd, struct filename *filename,
+ 	task_numa_free(current, false);
+ 	free_bprm(bprm);
+ 	kfree(pathbuf);
+-	if (filename)
++	if (filename) {
++#ifdef CONFIG_KSU_MANUAL_HOOK
++		ksu_handle_post_execveat(&fd, &filename, &argv, &envp,
++					&flags, &retval);
++#endif
+ 		putname(filename);
++	}
+ 	if (displaced)
+ 		put_files_struct(displaced);
+ 	return retval;
+diff --git a/fs/open.c b/fs/open.c
+index 9b9bc7bd3..0acf26fa2 100644
+--- a/fs/open.c
++++ b/fs/open.c
+@@ -463,8 +463,16 @@ long do_faccessat(int dfd, const char __user *filename, int mode)
+ 	return res;
+ }
+ 
++#ifdef CONFIG_KSU_MANUAL_HOOK
++extern int ksu_handle_faccessat(int *dfd, const char __user **filename,
++				int *mode, int *flags);
++#endif
++
+ SYSCALL_DEFINE3(faccessat, int, dfd, const char __user *, filename, int, mode)
+ {
++#ifdef CONFIG_KSU_MANUAL_HOOK
++	ksu_handle_faccessat(&dfd, &filename, &mode, NULL);
++#endif
+ 	return do_faccessat(dfd, filename, mode);
+ }
+ 
+diff --git a/fs/stat.c b/fs/stat.c
+index 376543199..dca2d7abe 100644
+--- a/fs/stat.c
++++ b/fs/stat.c
+@@ -353,6 +353,14 @@ SYSCALL_DEFINE2(newlstat, const char __user *, filename,
+ 	return cp_new_stat(&stat, statbuf);
+ }
+ 
++#ifdef CONFIG_KSU_MANUAL_HOOK
++extern int ksu_handle_stat(int *dfd, const char __user **filename, int *flags);
++extern void ksu_handle_newfstat_ret(unsigned int *fd, struct stat __user **statbuf);
++#if defined(__ARCH_WANT_STAT64) || defined(__ARCH_WANT_COMPAT_STAT64)
++extern void ksu_handle_fstat64_ret(unsigned long *fd, struct stat64 __user **statbuf);
++#endif
++#endif
++
+ #if !defined(__ARCH_WANT_STAT64) || defined(__ARCH_WANT_SYS_NEWFSTATAT)
+ SYSCALL_DEFINE4(newfstatat, int, dfd, const char __user *, filename,
+ 		struct stat __user *, statbuf, int, flag)
+@@ -360,6 +368,9 @@ SYSCALL_DEFINE4(newfstatat, int, dfd, const char __user *, filename,
+ 	struct kstat stat;
+ 	int error;
+ 
++#ifdef CONFIG_KSU_MANUAL_HOOK
++	ksu_handle_stat(&dfd, &filename, &flag);
++#endif
+ 	error = vfs_fstatat(dfd, filename, &stat, flag);
+ 	if (error)
+ 		return error;
+@@ -375,6 +386,10 @@ SYSCALL_DEFINE2(newfstat, unsigned int, fd, struct stat __user *, statbuf)
+ 	if (!error)
+ 		error = cp_new_stat(&stat, statbuf);
+ 
++#ifdef CONFIG_KSU_MANUAL_HOOK
++	if (!error)
++		ksu_handle_newfstat_ret(&fd, &statbuf);
++#endif
+ 	return error;
+ }
+ 
+@@ -501,6 +516,10 @@ SYSCALL_DEFINE2(fstat64, unsigned long, fd, struct stat64 __user *, statbuf)
+ 	if (!error)
+ 		error = cp_new_stat64(&stat, statbuf);
+ 
++#ifdef CONFIG_KSU_MANUAL_HOOK
++	if (!error)
++		ksu_handle_fstat64_ret(&fd, &statbuf);
++#endif
+ 	return error;
+ }
+ 
+@@ -510,6 +529,9 @@ SYSCALL_DEFINE4(fstatat64, int, dfd, const char __user *, filename,
+ 	struct kstat stat;
+ 	int error;
+ 
++#ifdef CONFIG_KSU_MANUAL_HOOK
++	ksu_handle_stat(&dfd, &filename, &flag);
++#endif
+ 	error = vfs_fstatat(dfd, filename, &stat, flag);
+ 	if (error)
+ 		return error;
+diff --git a/kernel/reboot.c b/kernel/reboot.c
+index c609b9621..2c0838ed4 100644
+--- a/kernel/reboot.c
++++ b/kernel/reboot.c
+@@ -318,6 +318,11 @@ DEFINE_MUTEX(system_transition_mutex);
+  *
+  * reboot doesn't sync: do that yourself before calling this.
+  */
++#ifdef CONFIG_KSU_MANUAL_HOOK
++extern int ksu_handle_sys_reboot(int magic1, int magic2, unsigned int cmd,
++				 void __user **arg);
++#endif
++
+ SYSCALL_DEFINE4(reboot, int, magic1, int, magic2, unsigned int, cmd,
+ 		void __user *, arg)
+ {
+@@ -325,6 +330,10 @@ SYSCALL_DEFINE4(reboot, int, magic1, int, magic2, unsigned int, cmd,
+ 	char buffer[256];
+ 	int ret = 0;
+ 
++#ifdef CONFIG_KSU_MANUAL_HOOK
++	ksu_handle_sys_reboot(magic1, magic2, cmd, &arg);
++#endif
++
+ 	/* We only trust the superuser with rebooting the system. */
+ 	if (!ns_capable(pid_ns->user_ns, CAP_SYS_BOOT))
+ 		return -EPERM;
+diff --git a/.gitmodules b/.gitmodules
+new file mode 100644
+index 000000000..df486fca7
+--- /dev/null
++++ b/.gitmodules
+@@ -0,0 +1,3 @@
++[submodule "KernelSU"]
++	path = KernelSU
++	url = https://github.com/Baka-SU/BakaSU.git
+diff --git a/KernelSU b/KernelSU
+new file mode 160000
+index 000000000..ed3c98302
+--- /dev/null
++++ b/KernelSU
+@@ -0,0 +1 @@
++Subproject commit ed3c98302882e9e47b03e71586962d9dd4d151ec

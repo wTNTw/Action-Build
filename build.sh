@@ -82,6 +82,11 @@ MAKE_ARGS="ARCH=arm64 \
     OBJCOPY=llvm-objcopy \
     OBJDUMP=llvm-objdump \
     STRIP=llvm-strip"
+# Evolution X device trees need the LineageOS/AOSP dtc (the in-tree one fails on
+# duplicate labels in kona-timelm overlays). The workflow exports DTC_EXT.
+if [ -n "${DTC_EXT:-}" ]; then
+    MAKE_ARGS="$MAKE_ARGS DTC_EXT=$DTC_EXT"
+fi
 
 if [ "$1" == "j1" ]; then
     make $MAKE_ARGS -j1
@@ -93,7 +98,7 @@ if [ "$1" == "continue" ]; then
     exit
 fi
 
-if [ ! -f "arch/arm64/configs/${TARGET_DEVICE}_defconfig" ]; then
+if [ ! -f "arch/arm64/configs/${TARGET_DEVICE}_defconfig" ] && [ ! -f arch/arm64/configs/vendor/timelm.config ]; then
     echo "No target device [${TARGET_DEVICE}] found."
     echo "Avaliable defconfigs, please choose one target from below down:"
     ls arch/arm64/configs/*_defconfig
@@ -138,6 +143,50 @@ echo "NOMOUNT: $NOMOUNT_ENABLE (ref: $NOMOUNT_REF)"
 
 echo "TARGET_DEVICE: $TARGET_DEVICE"
 
+# ==========================================================
+# LG V60 (Evolution X) patch series
+# ----------------------------------------------------------
+# 内核仓库 wTNTw/kernel_lge_sm8250 是未改动的 Evolution X bka 树；BakaSU 与
+# SUSFS 2.4.0 由 workflow 下载到 ./lgv60_patches/ 的两份补丁提供。补丁相对
+# 7c16ad82719c 生成，按文件名顺序应用，任一失败都中止构建。
+# ==========================================================
+LG60_EVOX=false
+LG60_PATCH_DIR="${LG60_PATCH_DIR:-./lgv60_patches}"
+if [ -d "$LG60_PATCH_DIR" ]; then
+    echo "Applying LG V60 kernel patches from $LG60_PATCH_DIR"
+    for lg60_patch in "$LG60_PATCH_DIR"/*.patch; do
+        [ -e "$lg60_patch" ] || continue
+        if git apply --check "$lg60_patch" >/dev/null 2>&1; then
+            git apply "$lg60_patch"
+            echo "  applied $(basename "$lg60_patch")"
+        elif git apply --reverse --check "$lg60_patch" >/dev/null 2>&1; then
+            echo "  already applied: $(basename "$lg60_patch")"
+        elif { case "$(basename "$lg60_patch")" in
+                 0001-*) [ -f arch/arm64/configs/vendor/timelm-bakasu.config ] ;;
+                 0002-*) grep -qs 'SUSFS_VERSION "v2.4.0"' include/linux/susfs.h ;;
+                 *) false ;;
+               esac; }; then
+            # 树里已有该补丁的产物（本地重复构建；CI 每次都是干净检出）
+            echo "  already applied (marker): $(basename "$lg60_patch")"
+        else
+            echo "错误: $(basename "$lg60_patch") 无法应用（内核树基线已变化），构建中止。" >&2
+            exit 1
+        fi
+    done
+fi
+if [ -f arch/arm64/configs/vendor/timelm-bakasu.config ]; then
+    LG60_EVOX=true
+    echo "LG V60 Evolution X tree detected (BakaSU + SUSFS 2.4.0 patches)"
+    # 这些开关来自 ReSukiSU 树（KPM/Re:Kernel/lz4kd/Unicode 补丁），在
+    # EvoX/BakaSU 组合里不存在或未经 ABI 验证，保持关闭。
+    KPM_OPTION=N/A
+    RE_KERNEL_ENABLE=false
+    NETFILTER_ENABLE=false
+    CCM_ENABLE=false
+    IPV6_NAT_ENABLE=false
+    UNICODE_BYPASS_ENABLE=false
+fi
+
 if [ $KSU_ENABLE -eq 1 ]; then
     echo "KSU is enabled"
     # KSU 源码版本：沿用 OnePlus 工作流的 KSU_META 约定
@@ -154,7 +203,28 @@ if [ $KSU_ENABLE -eq 1 ]; then
     KSU_MANAGER_BRANCH=${KSU_MANAGER_BRANCH:-main}
     KSU_BUILTIN_BRANCH=${KSU_BUILTIN_BRANCH:-main}
     echo "KSU_META: 管理器分支=$KSU_MANAGER_BRANCH 内置分支=$KSU_BUILTIN_BRANCH 自定义标识=${KSU_CUSTOM_TAG:-未启用} 手动hash=${MANUAL_HASH:-未启用}"
-    curl -LSs "https://raw.githubusercontent.com/Baka-SU/BakaSU/${KSU_MANAGER_BRANCH}/kernel/setup.sh" | bash -s "$KSU_BUILTIN_BRANCH"
+    if [ -f .gitmodules ] && grep -q 'path = KernelSU' .gitmodules; then
+        # 用 blob-filtered clone 取固定提交：保留完整提交历史（KSU_VERSION 依赖
+        # rev-list --count），但不下载历史 blob，避免 CI 里 unshallow 失败/超时。
+        # 补丁是 plain git apply，gitlink 还没进 index，先按路径 stage 一下。
+        git add .gitmodules KernelSU 2>/dev/null || true
+        SU_SHA=$(git ls-files -s KernelSU 2>/dev/null | awk '$1=="160000"{print $2}' | head -n1)
+        [ -n "${SU_SHA:-}" ] || SU_SHA=$(git ls-tree HEAD KernelSU 2>/dev/null | awk '{print $3}')
+        # plain `git apply` 不会把 160000 的 gitlink 放进 index，最后从补丁本身读固定提交
+        [ -n "${SU_SHA:-}" ] || SU_SHA=$(grep -h '^+Subproject commit ' "$LG60_PATCH_DIR"/*.patch 2>/dev/null | awk '{print $3}' | head -n1)
+        if [ -n "${SU_SHA:-}" ] && [ ! -f KernelSU/kernel/Kbuild ]; then
+            echo "KernelSU: blob-filtered clone at $SU_SHA"
+            rm -rf KernelSU .git/modules/KernelSU
+            git clone --filter=blob:none --no-checkout --quiet \
+                https://github.com/Baka-SU/BakaSU.git KernelSU
+            git -C KernelSU checkout --detach "$SU_SHA"
+        fi
+    fi
+    if [ -f KernelSU/kernel/Kbuild ]; then
+        echo "KernelSU submodule ready at $(git -C KernelSU rev-parse --short HEAD) ($(git -C KernelSU rev-list --count HEAD) commits)"
+    else
+        curl -LSs "https://raw.githubusercontent.com/Baka-SU/BakaSU/${KSU_MANAGER_BRANCH}/kernel/setup.sh" | bash -s "$KSU_BUILTIN_BRANCH"
+    fi
 
     if [ -n "$MANUAL_HASH" ]; then
         echo "回退到指定提交: $MANUAL_HASH"
@@ -189,56 +259,8 @@ else
 fi
 
 # ==========================================================
-# SUSFS 内核侧升级（独立补丁，本仓库维护）
-# ----------------------------------------------------------
-# LG V60 的内核（wTNTw/Resukisu-LG_V60）自带 SUSFS，但 SUSFS 代码跟着内核
-# 仓库走，想升级就得改内核仓库。这里把"补齐到上游 v2.3.0"的差异抽成独立
-# 补丁，由 workflow 下载到 ./susfs_patches/，构建时按文件名顺序 apply。
-#
-# 现状核对（对照 simonpunk/susfs4ksu gki-android12-5.10 @ fb16b41）：
-#   - fs/susfs.c / include/linux/susfs_def.h / fs/proc_namespace.c /
-#     fs/proc/task_mmu.c / fs/namei.c 已是 2.3.0 级实现，无需改；
-#   - 真正缺的只有三项，即下面的 0001/0002/0003。
-#
-# 0003 依赖 KSU 侧置位 TIF_PROC_NO_SU：若 KSU 不支持还用 no_su，快路径永远
-# 不成立，反而会关掉 stat/faccessat 的 SUSFS 重定向。因此按 KernelSU/ 源码里
-# 有没有 susfs_set_current_proc_no_su 决定是否应用（BakaSU main 有，在
-# kernel/hook/setuid_hook.c；没有的分支则跳过，保持旧的 umounted 语义）。
-#
-# 补丁不存在则跳过（例如旧分支）；存在但应用失败说明内核树基线已变，
-# 直接中止构建而不是带着半升级状态继续编译。
+# SUSFS 由 patches/lgv60/0002 提供，这里不再逐个下载上游补丁。
 # ==========================================================
-SUSFS_PATCH_DIR="${SUSFS_PATCH_DIR:-./susfs_patches}"
-if [ -d "$SUSFS_PATCH_DIR" ]; then
-    SUSFS_NO_SU_SUPPORTED=false
-    if [ -d KernelSU ] && grep -rqs 'susfs_set_current_proc_no_su' KernelSU; then
-        SUSFS_NO_SU_SUPPORTED=true
-    fi
-    echo "Applying SUSFS upgrade patches from $SUSFS_PATCH_DIR (no_su supported: $SUSFS_NO_SU_SUPPORTED)"
-    for susfs_patch in "$SUSFS_PATCH_DIR"/*.patch; do
-        [ -e "$susfs_patch" ] || continue
-        susfs_patch_name=$(basename "$susfs_patch")
-        case "$susfs_patch_name" in
-            0003-*)
-                if [ "$SUSFS_NO_SU_SUPPORTED" != "true" ]; then
-                    echo "  skip $susfs_patch_name: 内置 KernelSU 不置位 TIF_PROC_NO_SU"
-                    continue
-                fi
-                ;;
-        esac
-        if git apply --check "$susfs_patch" >/dev/null 2>&1; then
-            git apply "$susfs_patch"
-            echo "  applied $susfs_patch_name"
-        elif git apply --reverse --check "$susfs_patch" >/dev/null 2>&1; then
-            echo "  already applied: $susfs_patch_name"
-        else
-            echo "错误: SUSFS 补丁 $susfs_patch_name 无法应用（内核树基线已变化），构建中止。" >&2
-            exit 1
-        fi
-    done
-else
-    echo "SUSFS 补丁目录不存在（$SUSFS_PATCH_DIR），跳过 SUSFS 升级"
-fi
 
 # ==========================================================
 # NoMount 内核集成（可选，默认关；workflow 输入 nomount）
@@ -308,7 +330,14 @@ git clone https://github.com/kiy017/AnyKernel3.git -b master --single-branch --d
 # ------------- Building Kernel -------------
 echo "Building Kernel......"
 
-make $MAKE_ARGS ${TARGET_DEVICE}_defconfig
+if [ "$LG60_EVOX" = true ]; then
+    make $MAKE_ARGS vendor/kona-perf_defconfig
+    make $MAKE_ARGS vendor/timelm.config
+    make $MAKE_ARGS vendor/timelm-bakasu.config
+    make $MAKE_ARGS olddefconfig
+else
+    make $MAKE_ARGS ${TARGET_DEVICE}_defconfig
+fi
 
 # ==========================================================
 # Pin the kernel release string to the stock one
@@ -334,6 +363,7 @@ make $MAKE_ARGS ${TARGET_DEVICE}_defconfig
 # CONFIG_MODVERSIONS is intentionally left untouched: it must stay in sync
 # with the stock module flags.
 # ==========================================================
+if [ "$LG60_EVOX" != true ]; then
 echo "=========================================="
 echo "Pinning kernel release to the stock one"
 echo "Target: 4.19.325-cip133-st17-perf-g29902cf733dc"
@@ -353,27 +383,42 @@ fi
 
 echo "Kernel release pinned to: 4.19.325-cip133-st17-perf-g29902cf733dc"
 echo ""
+else
+    echo "Evolution X tree: keep its own kernel release string"
+fi
 
 if [ $KSU_ENABLE -eq 1 ]; then
-    scripts/config --file out/.config \
-        -e KSU \
-        -e THREAD_INFO_IN_TASK \
-        -e KSU_SUSFS \
-        -e KSU_SUSFS_SUS_PATH \
-        -e KSU_SUSFS_SUS_MOUNT \
-        -e KSU_SUSFS_SUS_KSTAT \
-        -e KSU_SUSFS_SUS_KSTAT_REDIRECT \
-        -e KSU_SUSFS_SPOOF_UNAME \
-        -e KSU_SUSFS_ENABLE_LOG \
-        -e KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS \
-        -e KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG \
-        -e KSU_SUSFS_OPEN_REDIRECT \
-        -e KSU_SUSFS_SUS_MAP \
-        -e KSU_SUSFS_AUTO_ADD_SUS_KSU_DEFAULT_MOUNT \
-        -e KSU_MULTI_MANAGER_SUPPORT \
-        -e KSU_SUSFS_AUTO_ADD_SUS_BIND_MOUNT \
-        -e TMPFS_XATTR \
-        -e TMPFS_POSIX_ACL
+    if [ "$LG60_EVOX" = true ]; then
+        # timelm-bakasu.config 已经写死了 SUSFS 选择与全部子项；这里只补
+        # 与 KSU/SUSFS 依赖相关的开关，绝不 -e KSU_MANUAL_HOOK（它与
+        # KSU_SUSFS 是同一个 choice，会把 SUSFS 顶掉）。
+        scripts/config --file out/.config \
+            -e KSU \
+            -e THREAD_INFO_IN_TASK \
+            -e KSU_SUSFS \
+            -e TMPFS_XATTR \
+            -e TMPFS_POSIX_ACL
+    else
+        scripts/config --file out/.config \
+            -e KSU \
+            -e THREAD_INFO_IN_TASK \
+            -e KSU_SUSFS \
+            -e KSU_SUSFS_SUS_PATH \
+            -e KSU_SUSFS_SUS_MOUNT \
+            -e KSU_SUSFS_SUS_KSTAT \
+            -e KSU_SUSFS_SUS_KSTAT_REDIRECT \
+            -e KSU_SUSFS_SPOOF_UNAME \
+            -e KSU_SUSFS_ENABLE_LOG \
+            -e KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS \
+            -e KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG \
+            -e KSU_SUSFS_OPEN_REDIRECT \
+            -e KSU_SUSFS_SUS_MAP \
+            -e KSU_SUSFS_AUTO_ADD_SUS_KSU_DEFAULT_MOUNT \
+            -e KSU_MULTI_MANAGER_SUPPORT \
+            -e KSU_SUSFS_AUTO_ADD_SUS_BIND_MOUNT \
+            -e TMPFS_XATTR \
+            -e TMPFS_POSIX_ACL
+    fi
     
     # Handle KPM option
     if [ "$KPM_OPTION" = "KPM" ]; then
@@ -560,6 +605,7 @@ PYEOF
       rm -rf .ucd /tmp/mkutf8data /tmp/ucd.sha1
     )
 fi
+if [ "$LG60_EVOX" != true ]; then
 # ==========================================================
 # 低风险特性包（ABI 中性，2026-09-12；经 ABI 实测校正）
 # ----------------------------------------------------------
@@ -607,6 +653,9 @@ scripts/config --file out/.config \
     -e F2FS_FS_ZSTD \
     -e KPROBES \
     -e CRYPTO_LZ4KD
+else
+    echo "Evolution X tree: skip the legacy low-risk feature pack (not part of the verified config)"
+fi
 # ==========================================================
 
 make $MAKE_ARGS -j$(nproc)
@@ -734,14 +783,27 @@ if grep -q "CONFIG_MODULES=y" "out/.config"; then
         STOCK_MODULE_FILE=/tmp/stock-module-symbols.txt
         ABI_REPORT="${ABI_REPORT:-/tmp/abi-report.txt}"
         rm -f "$STOCK_MODULE_FILE"
-        if curl -fsSL "https://raw.githubusercontent.com/wTNTw/Action-Build/$AB_BRANCH/ci/stock-symbol-crcs.txt" -o "$STOCK_CRC_FILE" 2>/dev/null; then
+        if [ "$LG60_EVOX" = true ]; then
+            CRC_FILE_NAME=evox-2932-symbol-crcs.txt
+            MOD_FILE_NAME=evox-2932-module-symbols.txt
+        else
+            CRC_FILE_NAME=stock-symbol-crcs.txt
+            MOD_FILE_NAME=stock-module-symbols.txt
+        fi
+        if [ -n "${ABI_BASELINE_DIR:-}" ] && [ -f "$ABI_BASELINE_DIR/$CRC_FILE_NAME" ]; then
+            cp "$ABI_BASELINE_DIR/$CRC_FILE_NAME" "$STOCK_CRC_FILE"
+            echo "Using local ABI baseline: $ABI_BASELINE_DIR/$CRC_FILE_NAME"
+        elif curl -fsSL "https://raw.githubusercontent.com/wTNTw/Action-Build/$AB_BRANCH/ci/$CRC_FILE_NAME" -o "$STOCK_CRC_FILE" 2>/dev/null; then
             echo "Fetched stock ABI baseline: $(grep -c '^[A-Za-z_]' "$STOCK_CRC_FILE") symbols (branch $AB_BRANCH)"
         else
             echo "WARN: cannot fetch ci/stock-symbol-crcs.txt from branch $AB_BRANCH"
             echo "WARN: falling back to module_layout-only check"
             rm -f "$STOCK_CRC_FILE"
         fi
-        if curl -fsSL "https://raw.githubusercontent.com/wTNTw/Action-Build/$AB_BRANCH/ci/stock-module-symbols.txt" -o "$STOCK_MODULE_FILE" 2>/dev/null; then
+        if [ -n "${ABI_BASELINE_DIR:-}" ] && [ -f "$ABI_BASELINE_DIR/$MOD_FILE_NAME" ]; then
+            cp "$ABI_BASELINE_DIR/$MOD_FILE_NAME" "$STOCK_MODULE_FILE"
+            echo "Using local module map: $ABI_BASELINE_DIR/$MOD_FILE_NAME"
+        elif curl -fsSL "https://raw.githubusercontent.com/wTNTw/Action-Build/$AB_BRANCH/ci/$MOD_FILE_NAME" -o "$STOCK_MODULE_FILE" 2>/dev/null; then
             echo "Fetched stock module->symbol map: $(grep -c . "$STOCK_MODULE_FILE") entries (branch $AB_BRANCH)"
         else
             echo "WARN: cannot fetch ci/stock-module-symbols.txt (per-module impact report disabled)"

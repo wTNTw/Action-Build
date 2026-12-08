@@ -1084,6 +1084,13 @@ EOF
         
         touch "$TARGET_KV_DIR/modules.alias" "$TARGET_KV_DIR/modules.softdep"
         
+        if [ "$LG60_EVOX" = true ]; then
+            # 这棵树的 stock /vendor 模块已通过 ABI 校验（1327 个符号 0 差异），
+            # 而本仓库使用的 kiy017/AnyKernel3 模板不会安装 modules/ 目录，
+            # 把 36 个 .ko（含调试信息）塞进 ramdisk 会让它超过 boot 分区。
+            # 因此保持 stock 模块不动，只换内核。
+            echo "LG V60: keep stock /vendor modules; skip AnyKernel module injection"
+        else
         # Copy Modules to Anykernel Directory
         echo "Copying Modules into AnyKernel modules directory..."
         cp -r "$TARGET_KV_DIR"/* anykernel/modules/vendor/lib/modules/
@@ -1104,6 +1111,7 @@ EOF
         echo "Ramdisk modules: $(ls anykernel/ramdisk/lib/modules/*.ko 2>/dev/null | wc -l)"
 
         echo "Modules Copied Successfully"
+        fi
     fi
 fi
 

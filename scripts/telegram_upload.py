@@ -5,34 +5,52 @@ from contextlib import ExitStack
 from datetime import datetime, timedelta, timezone
 import os
 from pathlib import Path
+import re
 import sys
 from urllib.parse import quote
 
 from telebot import TeleBot, apihelper, types
 
 
+def _kernel_version():
+    """Read VERSION/PATCHLEVEL/SUBLEVEL from the kernel tree, if present."""
+    try:
+        makefile = Path("Makefile").read_text(encoding="utf-8", errors="ignore")
+    except OSError:
+        return ""
+    parts = []
+    for key in ("VERSION", "PATCHLEVEL", "SUBLEVEL"):
+        match = re.search(rf"^{key}\s*=\s*(\d+)", makefile, re.MULTILINE)
+        if not match:
+            return ""
+        parts.append(match.group(1))
+    return ".".join(parts)
+
+
+def _susfs_version():
+    """Read the SUSFS version string from include/linux/susfs.h."""
+    try:
+        header = Path("include/linux/susfs.h").read_text(encoding="utf-8", errors="ignore")
+    except OSError:
+        return ""
+    match = re.search(r'SUSFS_VERSION\s+"([^"]+)"', header)
+    return match.group(1) if match else ""
+
+
 def build_summary(mode, kernel, env):
-    if mode == "release":
-        release = env.get("RELEASE_NAME") or kernel.stem
-        branch = env.get("BRANCH_NAME") or env.get("GITHUB_REF_NAME", "")
-        title = f"BakaSU — {branch} Branch"
-        rows = [
-            ("Release", release),
-            ("Model", env.get("RELEASE_MODEL", "")),
-            ("KSU version", env.get("KSUVER", "")),
-            ("Kernel", env.get("TKERNEL_VERSION", "")),
-            ("SUSFS Commit", env.get("SUSFS_COMMIT_HASH", "")),
-            ("Build Date", env.get("RELEASE_BUILD_DATE", "")),
-        ]
-    else:
-        title = f"BakaSU — LG V60 ({env.get('GITHUB_REF_NAME', '')})"
-        beijing = timezone(timedelta(hours=8), "CST")
-        rows = [
-            ("Device", env.get("DEVICE", "")),
-            ("KSU version", env.get("KSUVER") or "NoKernelSU"),
-            ("Build Date", datetime.now(beijing).strftime("%a %b %d %H:%M:%S %Z %Y")),
-            ("📦", kernel.name),
-        ]
+    release = env.get("RELEASE_NAME") or kernel.stem
+    branch = env.get("BRANCH_NAME") or env.get("GITHUB_REF_NAME") or "Kernel"
+    beijing = timezone(timedelta(hours=8), "CST")
+    default_model = "LG V60" if mode == "lgv60" else ""
+    title = f"BakaSU — {branch} Branch"
+    rows = [
+        ("Release", release),
+        ("Model", env.get("RELEASE_MODEL") or default_model),
+        ("KSU version", env.get("KSUVER") or "NoKernelSU"),
+        ("Kernel", env.get("TKERNEL_VERSION") or _kernel_version()),
+        ("SUSFS Commit", env.get("SUSFS_COMMIT_HASH") or _susfs_version()),
+        ("Build Date", env.get("RELEASE_BUILD_DATE") or datetime.now(beijing).strftime("%a %b %d %H:%M:%S %Z %Y")),
+    ]
 
     blocks = [types.InputRichBlockSectionHeading(text=types.RichTextBold(title), size=1)]
     for label, value in rows:

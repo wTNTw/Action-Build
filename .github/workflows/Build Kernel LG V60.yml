@@ -398,6 +398,8 @@ jobs:
           KSUVER: ${{ env.KSUVER }}
           DEVICE: ${{ inputs.FILE }}
           ZRAM_INPUT: ${{ inputs.ZRAM }}
+          BRANCH_NAME: ${{ github.ref_name }}
+          RELEASE_MODEL: LG V60
         run: |
           if [[ -z "$TELEGRAM_BOT_TOKEN" || -z "$TELEGRAM_CHAT_ID" ]]; then
             echo "Telegram credentials not configured. Skipping publish."

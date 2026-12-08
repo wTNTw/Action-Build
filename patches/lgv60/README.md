@@ -7,6 +7,7 @@ These two patches turn an unmodified Evolution X `bka` tree
 |---|------|---------|
 | 1 | `0001-bakasu-ed3c9830-manual-hooks.patch` | BakaSU `ed3c9830` as a pinned submodule, the manual-hook sites, and `arch/arm64/configs/vendor/timelm-bakasu.config` |
 | 2 | `0002-susfs-v2.4.0.patch` | SUSFS `v2.4.0` inline hooks, uid filters, sus-type/AV tables, the 4.19 RCU fixes and the `open_redirect` fresh-file fix |
+| 3 | `0003-manual-hook-with-susfs.patch` | select `KSU_MANUAL_HOOK` + `AUTO_*_HOOK` together with SUSFS; build.sh then moves `KSU_SUSFS` out of BakaSU's choice and adds the missing `ksu_init_rc_hook` key |
 
 `build.sh` applies them from `./lgv60_patches/` (downloaded by the workflow) in
 filename order and aborts if a patch no longer applies.
@@ -21,6 +22,24 @@ filename order and aborts if a patch no longer applies.
   out.
 - NoMount: `build.sh` resolves the **latest** `maxsteeel/nomount` release on every
   build (no pinned version) and integrates `kernel/src` itself.
+- Kernel modules are not injected into the AnyKernel package: the kiy017 template
+  cannot install `modules/` and packing them into the ramdisk overflowed the boot
+  partition, so `build.sh` sets `do.modules=0` and keeps the stock `/vendor` modules.
+
+## Why the hook method changed (0003)
+
+With the SUSFS-only choice, init.rc injection relied on the inline
+`ksu_handle_sys_read`/`vfs_fstat` path. On this 4.19 tree it adjusted the reported
+size and swapped fops, but `read_iter_proxy` never ran, so init parsed the original
+init.rc and `ksud post-fs-data`/`services`/`boot-completed` never executed. Every
+feature (`adb_root`, `shell_su_adb_only`, `selinux_hide`) fell back to its default
+and module files were not applied on each boot.
+
+Selecting the manual hook method (with the AUTO LSM hooks) restores the injection
+path the earlier MANUAL_HOOK-only image used, while SUSFS stays compiled. Verified
+on device after a reboot without opening the manager: `post-fs-data triggered` at
+4.4 s, `adb_root: set to 1`, the three features stay `1`, MFGA/DisableApkVerification
+files are applied, SUSFS reports v2.4.0.
 
 ## Verified on device
 

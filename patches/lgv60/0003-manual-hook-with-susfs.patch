@@ -1,0 +1,27 @@
+From: evo-timelm <build@localhost>
+Subject: [PATCH] timelm: select the manual hook method together with SUSFS
+
+SUSFS and KSU_MANUAL_HOOK are mutually exclusive in BakaSU's Kconfig choice.
+With the SUSFS choice the init.rc injection relies on the inline
+ksu_handle_sys_read/vfs_fstat path, which on this 4.19 tree adjusts the size and
+swaps fops but never reaches read_iter_proxy, so init parses the original
+init.rc and ksud post-fs-data/services/boot-completed never run. That makes
+adb_root, shell_su_adb_only, selinux_hide and module mounting fall back to
+defaults on every boot.
+
+Select the manual hook method instead and let build.sh move KSU_SUSFS out of
+the choice so both can be enabled. The AUTO_* LSM hooks then handle init.rc,
+setuid and input the same way the earlier MANUAL_HOOK-only image did, while the
+SUSFS hook sites stay compiled.
+
+--- a/arch/arm64/configs/vendor/timelm-bakasu.config
++++ b/arch/arm64/configs/vendor/timelm-bakasu.config
+@@ -1,4 +1,8 @@
+ CONFIG_KSU=y
++CONFIG_KSU_MANUAL_HOOK=y
++CONFIG_KSU_MANUAL_HOOK_AUTO_SETUID_HOOK=y
++CONFIG_KSU_MANUAL_HOOK_AUTO_INITRC_HOOK=y
++CONFIG_KSU_MANUAL_HOOK_AUTO_INPUT_HOOK=y
+ # CONFIG_KSU_DEBUG is not set
+ # CONFIG_KSU_TOOLKIT_SUPPORT is not set
+ # CONFIG_KSU_MULTI_MANAGER_SUPPORT is not set

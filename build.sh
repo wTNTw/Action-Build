@@ -164,6 +164,7 @@ if [ -d "$LG60_PATCH_DIR" ]; then
         elif { case "$(basename "$lg60_patch")" in
                  0001-*) [ -f arch/arm64/configs/vendor/timelm-bakasu.config ] ;;
                  0002-*) grep -qs 'SUSFS_VERSION "v2.4.0"' include/linux/susfs.h ;;
+                 0003-*) grep -qs '^CONFIG_KSU_MANUAL_HOOK=y' arch/arm64/configs/vendor/timelm-bakasu.config ;;
                  *) false ;;
                esac; }; then
             # 树里已有该补丁的产物（本地重复构建；CI 每次都是干净检出）
@@ -218,6 +219,54 @@ if [ $KSU_ENABLE -eq 1 ]; then
             git clone --filter=blob:none --no-checkout --quiet \
                 https://github.com/Baka-SU/BakaSU.git KernelSU
             git -C KernelSU checkout --detach "$SU_SHA"
+        fi
+        if [ "$LG60_EVOX" = true ] && [ -f KernelSU/kernel/Kconfig ]; then
+            # SUSFS 与 MANUAL_HOOK 在 BakaSU 里是同一个 choice。改成"手动 hook
+            # + SUSFS 子选项"，让 init.rc 注入走 AUTO_INITRC_HOOK 的 LSM 路径
+            # （SUSFS 分支的 inline ksys_read 注入在 4.19 上不生效，会让
+            # ksud post-fs-data 整条链不执行）。
+            python3 - KernelSU/kernel/Kconfig <<'KCONF_EOF'
+import re, sys
+p = sys.argv[1]
+s = open(p).read()
+ch, ec = s.index('choice'), s.index('endchoice')
+if re.search(r'\nconfig KSU_SUSFS\n', s[ch:ec]):
+    start = s.index('\nconfig KSU_SUSFS\n', ch)
+    end = s.index('endchoice', start)
+    s = s[:start] + '\n' + s[end:]
+    s = s.replace('endchoice\n', 'endchoice\n\nconfig KSU_SUSFS\n'
+                  '\tbool "SUSFS Inline Hook (manual hook mode)"\n'
+                  '\tdepends on KSU && KSU_MANUAL_HOOK\n'
+                  '\tdefault y\n'
+                  '\thelp\n'
+                  '\t  Compile the SUSFS kernel hooks while the manual hook method is\n'
+                  '\t  selected above. Kernel side integration still has to exist.\n', 1)
+    open(p, 'w').write(s)
+KCONF_EOF
+            # SUSFS 分支定义了 ksu_is_init_rc_hook_enabled，但 AUTO_INITRC_HOOK
+            # 的 LSM 钩子引用 ksu_init_rc_hook；同时开启时后者没定义，链接报
+            # undefined symbol。在 SUSFS 分支补一个同义的静态键。
+            python3 - KernelSU/kernel/runtime/ksud_integration.c <<'INITRC_EOF'
+import sys
+p = sys.argv[1]
+s = open(p).read()
+marker = 'DEFINE_STATIC_KEY_TRUE(ksu_is_init_rc_hook_enabled);\n'
+if 'ksu_is_init_rc_hook_enabled);\n#if defined(CONFIG_KSU_MANUAL_HOOK_AUTO_INITRC_HOOK)' not in s and marker in s:
+    s = s.replace(marker, marker +
+        '#if defined(CONFIG_KSU_MANUAL_HOOK_AUTO_INITRC_HOOK) && defined(KSU_COMPAT_USE_STATIC_KEY)\n'
+        'DEFINE_STATIC_KEY_TRUE(ksu_init_rc_hook);\n'
+        '#endif\n', 1)
+    old = ('        if (static_key_enabled(&ksu_is_init_rc_hook_enabled))\n'
+           '            static_branch_disable(&ksu_is_init_rc_hook_enabled);\n')
+    new = (old +
+        '#if defined(CONFIG_KSU_MANUAL_HOOK_AUTO_INITRC_HOOK) && defined(KSU_COMPAT_USE_STATIC_KEY)\n'
+        '        if (static_key_enabled(&ksu_init_rc_hook))\n'
+        '            static_branch_disable(&ksu_init_rc_hook);\n'
+        '#endif\n')
+    if old in s:
+        s = s.replace(old, new, 1)
+    open(p, 'w').write(s)
+INITRC_EOF
         fi
     fi
     if [ -f KernelSU/kernel/Kbuild ]; then
@@ -340,6 +389,12 @@ rm -rf anykernel/
 
 echo "Clone AnyKernel3 for packing kernel (repo: https://github.com/kiy017/AnyKernel3)"
 git clone https://github.com/kiy017/AnyKernel3.git -b master --single-branch --depth=1 anykernel
+if [ "$LG60_EVOX" = true ]; then
+    # 这棵树的模块留在 stock /vendor（ABI 已对齐），而该 AK3 模板会把 modules/
+    # 通过 mount -o remount /system 推到只读分区并报错；直接关掉模块推送。
+    sed -i 's/^do\.modules=1/do.modules=0/' anykernel/anykernel.sh
+    grep -m1 '^do\.modules=' anykernel/anykernel.sh
+fi
 
 # ------------- Building Kernel -------------
 echo "Building Kernel......"

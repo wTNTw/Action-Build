@@ -1,0 +1,27 @@
+From: evo-timelm <build@localhost>
+Subject: [PATCH] timelm: enable IPv6 NAT through ip6tables only
+
+The ROM ships /system/bin/ip6tables (no nft binary), so IPv6 NAT can be
+provided by the legacy ip6tables backend. Enabling NF_TABLES instead changes
+struct net layouts and breaks 192 of the 1327 stock vendor-module symbol CRCs,
+which the ABI gate rejects; the nft backend is therefore left out.
+
+Measured with the build ABI gate:
+  ip6tables-only set (this patch): mismatched 0
+  adding CONFIG_NF_TABLES/NFT_NAT_IPV6: mismatched 192
+
+--- a/arch/arm64/configs/vendor/timelm-bakasu.config
++++ b/arch/arm64/configs/vendor/timelm-bakasu.config
+@@ -20,3 +20,12 @@
+ CONFIG_KSU_SUSFS_AUTO_ADD_SUS_BIND_MOUNT=y
+ CONFIG_TMPFS_XATTR=y
+ CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER=y
++CONFIG_NF_NAT=y
++CONFIG_IP6_NF_IPTABLES=y
++CONFIG_IP6_NF_FILTER=y
++CONFIG_IP6_NF_MANGLE=y
++CONFIG_IP6_NF_NAT=y
++CONFIG_IP6_NF_TARGET_MASQUERADE=y
++CONFIG_IP6_NF_TARGET_REJECT=y
++CONFIG_IP6_NF_TARGET_REDIRECT=y
++CONFIG_NF_NAT_MASQUERADE_IPV6=y

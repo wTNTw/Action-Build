@@ -163,6 +163,12 @@ if [ -d "$LG60_PATCH_DIR" ]; then
                     continue
                 fi
                 ;;
+            0005-*)
+                if [ "$IPV6_NAT_ENABLE" != "true" ]; then
+                    echo "  skip $(basename "$lg60_patch"): IPV6_NAT disabled"
+                    continue
+                fi
+                ;;
         esac
         if git apply --check "$lg60_patch" >/dev/null 2>&1; then
             git apply "$lg60_patch"
@@ -174,6 +180,7 @@ if [ -d "$LG60_PATCH_DIR" ]; then
                  0002-*) grep -qs 'SUSFS_VERSION "v2.4.0"' include/linux/susfs.h ;;
                  0003-*) grep -qs '^CONFIG_KSU_MANUAL_HOOK=y' arch/arm64/configs/vendor/timelm-bakasu.config ;;
                  0004-*) ! grep -qs 'static void ignore_init' fs/unicode/mkutf8data.c ;;
+                 0005-*) grep -qs '^CONFIG_IP6_NF_NAT=y' arch/arm64/configs/vendor/timelm-bakasu.config ;;
                  *) false ;;
                esac; }; then
             # 树里已有该补丁的产物（本地重复构建；CI 每次都是干净检出）
@@ -193,7 +200,6 @@ if [ -f arch/arm64/configs/vendor/timelm-bakasu.config ]; then
     RE_KERNEL_ENABLE=false
     NETFILTER_ENABLE=false
     CCM_ENABLE=false
-    IPV6_NAT_ENABLE=false
 fi
 
 if [ $KSU_ENABLE -eq 1 ]; then
@@ -608,7 +614,7 @@ fi
 # 刷入后验证：
 #   adb shell su -c 'zcat /proc/config.gz | grep -E "IP6_NF_NAT|NFT_NAT_IPV6"'
 # ==========================================================
-if [ "$IPV6_NAT_ENABLE" = "true" ]; then
+if [ "$IPV6_NAT_ENABLE" = "true" ] && [ "$LG60_EVOX" != true ]; then
     echo "Enabling IPv6 NAT / Redirect support..."
     scripts/config --file out/.config \
         -e IP6_NF_NAT \

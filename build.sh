@@ -286,11 +286,25 @@ fi
 # ==========================================================
 if [ "$NOMOUNT_ENABLE" = "true" ]; then
     # 始终使用上游最新 release tag；解析失败则中止构建（不提供固定版本）。
-    NOMOUNT_REF=$(curl -fsSL --retry 3 --max-time 30 \
-        "https://api.github.com/repos/maxsteeel/nomount/releases/latest" 2>/dev/null |
-        sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n1)
+    # CI 共享 IP 上未认证 API 常被限流，因此带 GITHUB_TOKEN，并回退到 git tag 排序。
+    NOMOUNT_REF=""
+    if [ -n "${GITHUB_TOKEN:-}" ]; then
+        NOMOUNT_REF=$(curl -fsSL --retry 3 --max-time 30 \
+            -H "Authorization: Bearer $GITHUB_TOKEN" \
+            "https://api.github.com/repos/maxsteeel/nomount/releases/latest" 2>/dev/null |
+            sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n1)
+    fi
     if [ -z "$NOMOUNT_REF" ]; then
-        echo "ERROR: 无法解析 NoMount 最新版本（GitHub API 请求失败或被限流），构建中止。" >&2
+        NOMOUNT_REF=$(curl -fsSL --retry 3 --max-time 30 \
+            "https://api.github.com/repos/maxsteeel/nomount/releases/latest" 2>/dev/null |
+            sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n1)
+    fi
+    if [ -z "$NOMOUNT_REF" ]; then
+        NOMOUNT_REF=$(git ls-remote --tags --refs https://github.com/maxsteeel/nomount 2>/dev/null |
+            sed 's#.*refs/tags/##' | grep '^v' | sort -V | tail -n1)
+    fi
+    if [ -z "$NOMOUNT_REF" ]; then
+        echo "ERROR: 无法解析 NoMount 最新版本（API 与 git ls-remote 均失败），构建中止。" >&2
         exit 1
     fi
     echo "Integrating NoMount ($NOMOUNT_REF) into the kernel tree..."

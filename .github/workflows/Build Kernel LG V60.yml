@@ -210,6 +210,7 @@ jobs:
           UNICODE_BYPASS: ${{ inputs.UNICODE_BYPASS }}
           NOMOUNT: ${{ inputs.NOMOUNT }}
           ABI_REPORT: ${{ github.workspace }}/abi-report.txt
+          GITHUB_TOKEN: ${{ github.token }}
         run: |
           echo "=== Kernel Source Verification ==="
           ls -la arch/arm64/configs/ | grep defconfig || echo "ERROR: No defconfig found!"

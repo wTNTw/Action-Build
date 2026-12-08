@@ -52,7 +52,8 @@ def build_summary(mode, kernel, env):
         ("Build Date", env.get("RELEASE_BUILD_DATE") or datetime.now(beijing).strftime("%a %b %d %H:%M:%S %Z %Y")),
     ]
 
-    blocks = [types.InputRichBlockSectionHeading(text=types.RichTextBold(title), size=1)]
+    # Keep the title at body size: SectionHeading size=1 renders as a large banner.
+    blocks = [types.InputRichBlockParagraph(text=[types.RichTextBold(title)])]
     for label, value in rows:
         blocks.append(types.InputRichBlockParagraph(text=[types.RichTextBold(f"{label}: "), value or "—"]))
 

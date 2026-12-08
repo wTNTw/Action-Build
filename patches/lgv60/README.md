@@ -9,9 +9,41 @@ These two patches turn an unmodified Evolution X `bka` tree
 | 2 | `0002-susfs-v2.4.0.patch` | SUSFS `v2.4.0` inline hooks, uid filters, sus-type/AV tables, the 4.19 RCU fixes and the `open_redirect` fresh-file fix |
 | 3 | `0003-manual-hook-with-susfs.patch` | select `KSU_MANUAL_HOOK` + `AUTO_*_HOOK` together with SUSFS; build.sh then moves `KSU_SUSFS` out of BakaSU's choice and adds the missing `ksu_init_rc_hook` key |
 | 4 | `0005-ipv6-nat-iptables.patch` | IPv6 NAT through the legacy ip6tables backend; ABI-neutral. NF_TABLES is deliberately excluded (breaks 192/1327 stock symbol CRCs) |
+| 5 | `0006-droidspaces-abi-padding.patch` | Droidspaces core options (SYSVIPC/POSIX mqueue, IPC/PID/UTS/USER/NET namespaces, seccomp, devtmpfs, overlayfs, cgroup v1, veth/bridge/iptables NAT, macvlan) plus the ABI padding that keeps the stock vendor-module CRCs intact |
 
 `build.sh` applies them from `./lgv60_patches/` (downloaded by the workflow) in
 filename order and aborts if a patch no longer applies.
+
+## Droidspaces support (0006)
+
+`CONFIG_SYSVIPC` and `CONFIG_POSIX_MQUEUE` add fields to `struct task_struct`
+and `struct user_struct`, which shifts the exported symbol CRCs and makes the
+stock `/vendor/lib/modules` refuse to load. The patch moves those fields without
+moving any stock offset:
+
+- `task_struct`: `sysvsem`/`sysvshm` go into the existing 48-byte hole after
+  `sched_class`, hidden from genksyms.
+- `user_struct`: `mq_bytes` is appended at the end instead of before
+  `locked_shm`, hidden from genksyms.
+
+Measured with the ABI gate: `mismatched 0 / 1327`.
+
+Deliberately left out, with the measured effect:
+
+- `CONFIG_CGROUP_DEVICE`: enabling it flips the `device_cgroup.h` declarations
+  from inline stubs to extern prototypes and the resulting genksyms type table
+  shifts 281/1327 stock CRCs. Droidspaces does not probe it at runtime.
+- `CONFIG_CGROUP_NET_PRIO`: same class of breakage; the net_prio controller is
+  not needed for container start.
+- `CONFIG_MEMCG` / `MEMCG_SWAP` / `CFS_BANDWIDTH` / `CGROUP_PIDS` / `CPUSETS`:
+  these change `task_struct` and other core structures. Droidspaces skips the
+  corresponding `--memory` / `--cpus` / `--pids-limit` / `--cpuset-cpus`
+  limits with a warning when the option is missing.
+- `CONFIG_NF_TABLES` / `NFT_NAT_IPV6`: see 0005.
+
+So containers, namespaces, seccomp, overlayfs, devtmpfs, host/bridge/macvlan
+networking and IPv4/IPv6 NAT through iptables work; resource limits and cgroup
+device/net_prio controllers do not.
 
 ## Deliberately not patched
 

@@ -1,0 +1,111 @@
+diff --git a/arch/arm64/configs/vendor/timelm-bakasu.config b/arch/arm64/configs/vendor/timelm-bakasu.config
+index 4fff03b90..3a8f26e9e 100644
+--- a/arch/arm64/configs/vendor/timelm-bakasu.config
++++ b/arch/arm64/configs/vendor/timelm-bakasu.config
+@@ -29,3 +29,39 @@ CONFIG_IP6_NF_TARGET_MASQUERADE=y
+ CONFIG_IP6_NF_TARGET_REJECT=y
+ CONFIG_IP6_NF_TARGET_REDIRECT=y
+ CONFIG_NF_NAT_MASQUERADE_IPV6=y
++CONFIG_SYSVIPC=y
++CONFIG_POSIX_MQUEUE=y
++CONFIG_IPC_NS=y
++CONFIG_NAMESPACES=y
++CONFIG_PID_NS=y
++CONFIG_UTS_NS=y
++CONFIG_USER_NS=y
++CONFIG_SECCOMP=y
++CONFIG_SECCOMP_FILTER=y
++CONFIG_CGROUPS=y
++CONFIG_CGROUP_FREEZER=y
++CONFIG_DEVTMPFS=y
++CONFIG_DEVTMPFS_MOUNT=y
++CONFIG_OVERLAY_FS=y
++CONFIG_TMPFS_POSIX_ACL=y
++CONFIG_TMPFS_XATTR=y
++CONFIG_FW_LOADER_USER_HELPER=y
++CONFIG_FW_LOADER_COMPRESS=y
++CONFIG_NET_NS=y
++CONFIG_VETH=y
++CONFIG_BRIDGE=y
++CONFIG_NETFILTER_ADVANCED=y
++CONFIG_BRIDGE_NETFILTER=y
++CONFIG_NF_CONNTRACK=y
++CONFIG_IP_NF_IPTABLES=y
++CONFIG_IP_NF_FILTER=y
++CONFIG_IP_NF_NAT=y
++CONFIG_IP_NF_TARGET_MASQUERADE=y
++CONFIG_NETFILTER_XT_TARGET_MASQUERADE=y
++CONFIG_NETFILTER_XT_TARGET_TCPMSS=y
++CONFIG_NETFILTER_XT_MATCH_ADDRTYPE=y
++CONFIG_NF_NAT_REDIRECT=y
++CONFIG_IP_ADVANCED_ROUTER=y
++CONFIG_IP_MULTIPLE_TABLES=y
++CONFIG_MACVLAN=y
++CONFIG_ANDROID_PARANOID_NETWORK=n
+diff --git a/include/linux/sched.h b/include/linux/sched.h
+index fa40792fc..90fd0ac76 100644
+--- a/include/linux/sched.h
++++ b/include/linux/sched.h
+@@ -873,6 +873,19 @@ struct task_struct {
+ 	unsigned int			rt_priority;
+ 
+ 	const struct sched_class	*sched_class;
++
++#ifdef CONFIG_SYSVIPC
++	/*
++	 * Keep the stock ABI: both members fit in the 48-byte hole that
++	 * already follows sched_class, so every existing offset and the
++	 * struct size stay unchanged. genksyms does not see them, which
++	 * keeps the exported symbol CRCs identical to the stock kernel.
++	 */
++#ifndef __GENKSYMS__
++	struct sysv_sem			sysvsem;
++	struct sysv_shm			sysvshm;
++#endif
++#endif
+ 	struct sched_entity		se;
+ 	struct sched_rt_entity		rt;
+ 	u64				 last_sleep_ts;
+@@ -1126,10 +1139,6 @@ struct task_struct {
+ 
+ 	struct nameidata		*nameidata;
+ 
+-#ifdef CONFIG_SYSVIPC
+-	struct sysv_sem			sysvsem;
+-	struct sysv_shm			sysvshm;
+-#endif
+ #ifdef CONFIG_DETECT_HUNG_TASK
+ 	/* hung task detection */
+ 	unsigned long			last_switch_count;
+diff --git a/include/linux/sched/user.h b/include/linux/sched/user.h
+index 39ad98c09..2e2a2106b 100644
+--- a/include/linux/sched/user.h
++++ b/include/linux/sched/user.h
+@@ -21,10 +21,6 @@ struct user_struct {
+ #endif
+ #ifdef CONFIG_EPOLL
+ 	atomic_long_t epoll_watches; /* The number of file descriptors currently watched */
+-#endif
+-#ifdef CONFIG_POSIX_MQUEUE
+-	/* protected by mq_lock	*/
+-	unsigned long mq_bytes;	/* How many bytes can be allocated to mqueue? */
+ #endif
+ 	unsigned long locked_shm; /* How many pages of mlocked shm ? */
+ 	unsigned long unix_inflight;	/* How many files in flight in unix sockets */
+@@ -46,6 +42,16 @@ struct user_struct {
+ 
+ 	/* Miscellaneous per-user rate limit */
+ 	struct ratelimit_state ratelimit;
++
++#ifdef CONFIG_POSIX_MQUEUE
++	/*
++	 * Appended so that no stock field offset moves; genksyms keeps the
++	 * original layout, so the exported symbol CRCs are unchanged.
++	 */
++#ifndef __GENKSYMS__
++	unsigned long mq_bytes;
++#endif
++#endif
+ };
+ 
+ extern int uids_sysfs_init(void);

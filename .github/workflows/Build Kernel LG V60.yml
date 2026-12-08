@@ -135,7 +135,7 @@ jobs:
         run: |
           BRANCH="${{ github.ref_name }}"
           mkdir -p lgv60_patches
-          for name in 0001-bakasu-ed3c9830-manual-hooks.patch 0002-susfs-v2.4.0.patch 0003-manual-hook-with-susfs.patch; do
+          for name in 0001-bakasu-ed3c9830-manual-hooks.patch 0002-susfs-v2.4.0.patch 0003-manual-hook-with-susfs.patch 0004-unicode-bypass-fix.patch; do
             echo "=== $name ==="
             curl -fsSL -o "lgv60_patches/$name" \
               "https://raw.githubusercontent.com/wTNTw/Action-Build/$BRANCH/patches/lgv60/$name"

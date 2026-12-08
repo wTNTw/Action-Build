@@ -156,6 +156,14 @@ if [ -d "$LG60_PATCH_DIR" ]; then
     echo "Applying LG V60 kernel patches from $LG60_PATCH_DIR"
     for lg60_patch in "$LG60_PATCH_DIR"/*.patch; do
         [ -e "$lg60_patch" ] || continue
+        case "$(basename "$lg60_patch")" in
+            0004-*)
+                if [ "$UNICODE_BYPASS_ENABLE" != "true" ]; then
+                    echo "  skip $(basename "$lg60_patch"): UNICODE_BYPASS disabled"
+                    continue
+                fi
+                ;;
+        esac
         if git apply --check "$lg60_patch" >/dev/null 2>&1; then
             git apply "$lg60_patch"
             echo "  applied $(basename "$lg60_patch")"
@@ -165,6 +173,7 @@ if [ -d "$LG60_PATCH_DIR" ]; then
                  0001-*) [ -f arch/arm64/configs/vendor/timelm-bakasu.config ] ;;
                  0002-*) grep -qs 'SUSFS_VERSION "v2.4.0"' include/linux/susfs.h ;;
                  0003-*) grep -qs '^CONFIG_KSU_MANUAL_HOOK=y' arch/arm64/configs/vendor/timelm-bakasu.config ;;
+                 0004-*) ! grep -qs 'static void ignore_init' fs/unicode/mkutf8data.c ;;
                  *) false ;;
                esac; }; then
             # 树里已有该补丁的产物（本地重复构建；CI 每次都是干净检出）
@@ -185,7 +194,6 @@ if [ -f arch/arm64/configs/vendor/timelm-bakasu.config ]; then
     NETFILTER_ENABLE=false
     CCM_ENABLE=false
     IPV6_NAT_ENABLE=false
-    UNICODE_BYPASS_ENABLE=false
 fi
 
 if [ $KSU_ENABLE -eq 1 ]; then
@@ -626,7 +634,7 @@ fi
 # utf8data.h，所以必须改 shipped 才真正生效）。
 # 注意：不要与 CONFIG_UNICODE_NORMALIZATION_SELFTEST 同开（其期望值是 stock 表）。
 # ==========================================================
-if [ "$UNICODE_BYPASS_ENABLE" = "true" ]; then
+if [ "$UNICODE_BYPASS_ENABLE" = "true" ] && [ "$LG60_EVOX" != true ]; then
     echo "Applying unicode bypass (regenerating fs/unicode tables)..."
     (
       set -e

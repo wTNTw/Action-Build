@@ -1879,6 +1879,19 @@ jobs:
           files: |
             ./${{ steps.prepare_release.outputs.RELEASE_FILE }}
 
+      # The build volume hides the initial checkout under GITHUB_WORKSPACE.
+      - name: Checkout Telegram uploader
+        if: success()
+        continue-on-error: true
+        uses: actions/checkout@v7
+        with:
+          path: .telegram-source
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            scripts/telegram_upload.py
+            scripts/requirements-telegram.txt
+
       - name: Publish to Telegram (Kernel + ZRAM)
         if: success()
         continue-on-error: true
@@ -1910,8 +1923,8 @@ jobs:
 
           venv="$RUNNER_TEMP/telegram-venv"
           python3 -m venv "$venv"
-          env -u TELEGRAM_BOT_TOKEN -u TELEGRAM_CHAT_ID "$venv/bin/python" -m pip install -q -r scripts/requirements-telegram.txt
-          "$venv/bin/python" scripts/telegram_upload.py release "$KERNEL_FILE" "${args[@]}"
+          env -u TELEGRAM_BOT_TOKEN -u TELEGRAM_CHAT_ID "$venv/bin/python" -m pip install -q -r .telegram-source/scripts/requirements-telegram.txt
+          "$venv/bin/python" .telegram-source/scripts/telegram_upload.py release "$KERNEL_FILE" "${args[@]}"
 
       - name: Trigger LG V60 Workflow
         if: ${{ github.event.inputs.TRIGGER_LGV60 == 'true' && success() }}

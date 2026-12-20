@@ -252,9 +252,7 @@ if [ $KSU_ENABLE -eq 1 ]; then
     echo "KSU is enabled"
     # KSU 源码版本：沿用 OnePlus 工作流的 KSU_META 约定
     #   管理器分支名/内置分支名/自定义版本标识(可省略)/回退提交hash(可省略)
-    # 留空使用 LG V60 已验证的版本（run 43839429369）。新版 main 需要内核侧
-    # SUSFS UID filter 接口，当前 V60 的 SUSFS v2.3.0 基线尚未提供。
-    # 显式传 main/main// 可跟随上游，或传 main/main//<hash> 指定提交。
+    # 默认使用 BakaSU main 最新提交；也可以指定内置分支、标签或明确的提交哈希。
     KSU_META="${KSU_META:-main/main//}"
     if [ "$(printf '%s' "$KSU_META" | tr -cd '/' | wc -c)" -lt 3 ]; then
         echo "错误: KSU_META 参数缺少必要的分隔符 '/'，格式应为: 管理器分支名/内置分支名/自定义标识(可省略)/提交hash(可省略)"
@@ -264,23 +262,23 @@ if [ $KSU_ENABLE -eq 1 ]; then
     KSU_MANAGER_BRANCH=${KSU_MANAGER_BRANCH:-main}
     KSU_BUILTIN_BRANCH=${KSU_BUILTIN_BRANCH:-main}
     echo "KSU_META: 管理器分支=$KSU_MANAGER_BRANCH 内置分支=$KSU_BUILTIN_BRANCH 自定义标识=${KSU_CUSTOM_TAG:-未启用} 手动hash=${MANUAL_HASH:-未启用}"
-    if [ -f .gitmodules ] && grep -q 'path = KernelSU' .gitmodules; then
-        # 用 blob-filtered clone 取固定提交：保留完整提交历史（KSU_VERSION 依赖
-        # rev-list --count），但不下载历史 blob，避免 CI 里 unshallow 失败/超时。
-        # 补丁是 plain git apply，gitlink 还没进 index，先按路径 stage 一下。
-        git add .gitmodules KernelSU 2>/dev/null || true
-        SU_SHA=$(git ls-files -s KernelSU 2>/dev/null | awk '$1=="160000"{print $2}' | head -n1)
-        [ -n "${SU_SHA:-}" ] || SU_SHA=$(git ls-tree HEAD KernelSU 2>/dev/null | awk '{print $3}')
-        # plain `git apply` 不会把 160000 的 gitlink 放进 index，最后从补丁本身读固定提交
-        [ -n "${SU_SHA:-}" ] || SU_SHA=$(grep -h '^+Subproject commit ' "$LG60_PATCH_DIR"/*.patch 2>/dev/null | awk '{print $3}' | head -n1)
-        if [ -n "${SU_SHA:-}" ] && [ ! -f KernelSU/kernel/Kbuild ]; then
-            echo "KernelSU: blob-filtered clone at $SU_SHA"
-            rm -rf KernelSU .git/modules/KernelSU
-            git clone --filter=blob:none --no-checkout --quiet \
-                https://github.com/Baka-SU/BakaSU.git KernelSU
-            git -C KernelSU checkout --detach "$SU_SHA"
+    if [ "$LG60_EVOX" = true ]; then
+        # 保留完整提交历史供版本码计算，只延迟下载 blob。每次构建从上游重新解析一次。
+        git clone --filter=blob:none --no-checkout --quiet \
+            https://github.com/Baka-SU/BakaSU.git KernelSU
+        if [ -n "$MANUAL_HASH" ]; then
+            if ! SU_SHA=$(git -C KernelSU rev-parse --verify --end-of-options "${MANUAL_HASH}^{commit}" 2>/dev/null); then
+                git -C KernelSU fetch --no-tags -- origin "$MANUAL_HASH"
+                SU_SHA=$(git -C KernelSU rev-parse --verify 'FETCH_HEAD^{commit}')
+            fi
+        elif ! SU_SHA=$(git -C KernelSU rev-parse --verify "refs/remotes/origin/${KSU_BUILTIN_BRANCH}^{commit}" 2>/dev/null) &&
+             ! SU_SHA=$(git -C KernelSU rev-parse --verify "refs/tags/${KSU_BUILTIN_BRANCH}^{commit}" 2>/dev/null); then
+            echo "错误: BakaSU 找不到分支或标签: $KSU_BUILTIN_BRANCH" >&2
+            exit 1
         fi
-        if [ "$LG60_EVOX" = true ] && [ "$SUSFS_ENABLE" = true ] && [ -f KernelSU/kernel/Kconfig ]; then
+        echo "BakaSU source: ${MANUAL_HASH:-$KSU_BUILTIN_BRANCH} -> $SU_SHA"
+        git -C KernelSU checkout --detach "$SU_SHA"
+        if [ "$SUSFS_ENABLE" = true ] && [ -f KernelSU/kernel/Kconfig ]; then
             # SUSFS 与 MANUAL_HOOK 在 BakaSU 里是同一个 choice。改成"手动 hook
             # + SUSFS 子选项"，让 init.rc 注入走 AUTO_INITRC_HOOK 的 LSM 路径
             # （SUSFS 分支的 inline ksys_read 注入在 4.19 上不生效，会让
@@ -328,19 +326,17 @@ if 'ksu_is_init_rc_hook_enabled);\n#if defined(CONFIG_KSU_MANUAL_HOOK_AUTO_INITR
     open(p, 'w').write(s)
 INITRC_EOF
         fi
-    fi
-    if [ -f KernelSU/kernel/Kbuild ]; then
-        echo "KernelSU submodule ready at $(git -C KernelSU rev-parse --short HEAD) ($(git -C KernelSU rev-list --count HEAD) commits)"
     else
-        curl -LSs "https://raw.githubusercontent.com/Baka-SU/BakaSU/${KSU_MANAGER_BRANCH}/kernel/setup.sh" | bash -s "$KSU_BUILTIN_BRANCH"
-    fi
-
-    if [ -n "$MANUAL_HASH" ]; then
-        echo "回退到指定提交: $MANUAL_HASH"
-        if ! git -C KernelSU cat-file -e "${MANUAL_HASH}^{commit}" 2>/dev/null; then
-            git -C KernelSU fetch origin "$KSU_BUILTIN_BRANCH"
+        if [ ! -f KernelSU/kernel/Kbuild ]; then
+            curl -LSs "https://raw.githubusercontent.com/Baka-SU/BakaSU/${KSU_MANAGER_BRANCH}/kernel/setup.sh" | bash -s "$KSU_BUILTIN_BRANCH"
         fi
-        git -C KernelSU checkout --detach "$MANUAL_HASH"
+        if [ -n "$MANUAL_HASH" ]; then
+            echo "回退到指定提交: $MANUAL_HASH"
+            if ! git -C KernelSU cat-file -e "${MANUAL_HASH}^{commit}" 2>/dev/null; then
+                git -C KernelSU fetch origin "$KSU_BUILTIN_BRANCH"
+            fi
+            git -C KernelSU checkout --detach "$MANUAL_HASH"
+        fi
     fi
 
     # Match BakaSU's Kbuild: use the embedded commit, not the moving manager branch.

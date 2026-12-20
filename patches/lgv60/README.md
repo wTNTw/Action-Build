@@ -1,11 +1,11 @@
 # LG V60 (timelm) kernel patches for `wTNTw/kernel_lge_sm8250`
 
-These two patches turn an unmodified Evolution X `bka` tree
+These patches turn an unmodified Evolution X `bka` tree
 (`7c16ad82719c`) into the kernel this project ships:
 
 | # | File | Content |
 |---|------|---------|
-| 1 | `0001-bakasu-ed3c9830-manual-hooks.patch` | BakaSU `ed3c9830` as a pinned submodule, the manual-hook sites, and `arch/arm64/configs/vendor/timelm-bakasu.config` |
+| 1 | `0001-bakasu-manual-hooks.patch` | BakaSU build links and manual-hook sites, plus `arch/arm64/configs/vendor/timelm-bakasu.config`. BakaSU is fetched by `build.sh`, not pinned by the patch. |
 | 2 | `0002-susfs-v2.4.0.patch` | SUSFS `v2.4.0` inline hooks, uid filters, sus-type/AV tables, the 4.19 RCU fixes and the `open_redirect` fresh-file fix |
 | 3 | `0003-manual-hook-with-susfs.patch` | select `KSU_MANUAL_HOOK` + `AUTO_*_HOOK` together with SUSFS; build.sh then moves `KSU_SUSFS` out of BakaSU's choice and adds the missing `ksu_init_rc_hook` key |
 | 4 | `0005-ipv6-nat-iptables.patch` | IPv6 NAT through the legacy ip6tables backend; ABI-neutral. NF_TABLES is deliberately excluded (breaks 192/1327 stock symbol CRCs) |
@@ -28,8 +28,9 @@ filename order and aborts if a patch no longer applies.
 | `NOMOUNT` | Integrates the latest NoMount release (resolved per build). |
 | `ipv6_nat` | Applies `0005-ipv6-nat-iptables.patch`; with `false` the IPv6 NAT config lines are absent but the build still works (0006 lives in its own fragment). |
 | `BUILD_TIME` / `SUFFIX` | Build timestamp / ZIP filename suffix. `SUFFIX` does not change the kernel release string. |
-| `KSU_META` | `main/main//` by default. The manager branch is only a fallback when the pinned KernelSU checkout is missing; the custom tag and manual hash still apply. |
+| `KSU_META` | `main/main//` by default: each build resolves the current upstream BakaSU `main` tip, checks it out by SHA, and logs that SHA. The second field can select a different branch or a tag; an explicit fourth-field SHA takes precedence. The third field only adds a custom suffix to the version label. |
 | `ZRAM` | Only controls the userspace ZRAM module and its config.prop. The kernel zram is built-in; this tree has `lzo`, `lz4` and `zstd` (no `lz4kd`, no `lz4hc`). The switch `0` just drops the module ZIP. |
+| `publish_telegram` | Defaults to `true`. Turn it off to validate a build without posting to Telegram; Actions still uploads the artifacts. |
 
 `NETFILTER`, `CCM`, `RE_KERNEL`, `KPM` and `UNICODE_BYPASS` were removed from
 this workflow: `build.sh` forced them off for the LG V60 tree, and `0007`

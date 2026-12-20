@@ -1,12 +1,3 @@
-diff --git a/.gitmodules b/.gitmodules
-new file mode 100644
-index 000000000..df486fca7
---- /dev/null
-+++ b/.gitmodules
-@@ -0,0 +1,3 @@
-+[submodule "KernelSU"]
-+	path = KernelSU
-+	url = https://github.com/Baka-SU/BakaSU.git
 diff --git a/arch/arm64/configs/vendor/timelm-bakasu.config b/arch/arm64/configs/vendor/timelm-bakasu.config
 new file mode 100644
 index 000000000..4dbd70296
@@ -208,19 +199,3 @@ index c609b9621..2c0838ed4 100644
  	/* We only trust the superuser with rebooting the system. */
  	if (!ns_capable(pid_ns->user_ns, CAP_SYS_BOOT))
  		return -EPERM;
-diff --git a/.gitmodules b/.gitmodules
-new file mode 100644
-index 000000000..df486fca7
---- /dev/null
-+++ b/.gitmodules
-@@ -0,0 +1,3 @@
-+[submodule "KernelSU"]
-+	path = KernelSU
-+	url = https://github.com/Baka-SU/BakaSU.git
-diff --git a/KernelSU b/KernelSU
-new file mode 160000
-index 000000000..ed3c98302
---- /dev/null
-+++ b/KernelSU
-@@ -0,0 +1 @@
-+Subproject commit ed3c98302882e9e47b03e71586962d9dd4d151ec

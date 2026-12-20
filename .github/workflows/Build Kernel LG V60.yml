@@ -39,7 +39,7 @@ on:
         default: ''
       KSU_META:
         type: string
-        description: "管理器分支名(必填)/内置分支名(必填)/自定义版本标识(留空不修改)/回退分支提交哈希版本(留空不修改)//Manager Branch name (Required) / Builtin branch name (Required) / Custom version identifier (Leave blank to not modify) / Rollback branch commit hash version (Leave blank to not modify)"
+        description: "默认跟随 BakaSU main。覆盖格式：旧版安装分支/内置分支或标签/可选版本标识/可选提交 SHA。//Defaults to latest BakaSU main; override as legacy setup branch/builtin branch or tag/optional label/optional commit SHA."
         required: false
         default: 'main/main//'
       ZRAM:
@@ -77,6 +77,10 @@ on:
         description: 'IPv6 NAT/Redirect (IP6_NF_NAT/MASQUERADE/REDIRECT/NPT)？默认关闭，需刷入后自行验证'
         required: true
         default: true
+      publish_telegram:
+        type: boolean
+        description: 'Publish build artifacts to Telegram'
+        default: true
 
 jobs:
   build:
@@ -93,11 +97,9 @@ jobs:
       
       - name: Download Build Script
         run: |
-          # 跟随触发本工作流的分支，避免在 dev 分支上改了 build.sh 却不生效
-          # （用 raw 直链，分支名请不要包含 "/"）
-          BRANCH="${{ github.ref_name }}"
-          echo "=== Downloading build.sh from branch: $BRANCH ==="
-          curl -fLO "https://raw.githubusercontent.com/wTNTw/Action-Build/$BRANCH/build.sh"
+          # build.sh 与内核补丁使用触发本工作流的同一个仓库提交。
+          echo "=== Downloading build.sh from commit: $GITHUB_SHA ==="
+          curl -fLO "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$GITHUB_SHA/build.sh"
           chmod +x build.sh
           echo "=== Downloaded build.sh ==="
           ls -lh build.sh
@@ -114,12 +116,11 @@ jobs:
 
       - name: Download LG V60 kernel patches
         run: |
-          BRANCH="${{ github.ref_name }}"
           mkdir -p lgv60_patches
-          for name in 0001-bakasu-ed3c9830-manual-hooks.patch 0002-susfs-v2.4.0.patch 0003-manual-hook-with-susfs.patch 0005-ipv6-nat-iptables.patch 0006-droidspaces-abi-padding.patch 0007-unicode-invisible-codepoints.patch; do
+          for name in 0001-bakasu-manual-hooks.patch 0002-susfs-v2.4.0.patch 0003-manual-hook-with-susfs.patch 0005-ipv6-nat-iptables.patch 0006-droidspaces-abi-padding.patch 0007-unicode-invisible-codepoints.patch; do
             echo "=== $name ==="
             curl -fsSL -o "lgv60_patches/$name" \
-              "https://raw.githubusercontent.com/wTNTw/Action-Build/$BRANCH/patches/lgv60/$name"
+              "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$GITHUB_SHA/patches/lgv60/$name"
           done
           ls -l lgv60_patches
 
@@ -330,7 +331,7 @@ jobs:
           path: ZRAM-Module/*
           if-no-files-found: warn
       - name: Prepare Telegram Assets
-        if: success()
+        if: ${{ success() && inputs.publish_telegram }}
         id: prepare_tg
         run: |
           ZIP_FILE=$(ls -1 *.zip 2>/dev/null | head -n1 || echo "")
@@ -348,7 +349,7 @@ jobs:
           echo "✅ Found kernel zip: ${ZIP_FILE}"
 
       - name: Checkout Telegram uploader
-        if: success()
+        if: ${{ success() && inputs.publish_telegram }}
         continue-on-error: true
         uses: actions/checkout@v6
         with:
@@ -360,7 +361,7 @@ jobs:
             scripts/requirements-telegram.txt
 
       - name: Publish to Telegram
-        if: success()
+        if: ${{ success() && inputs.publish_telegram }}
         continue-on-error: true
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}

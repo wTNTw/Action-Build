@@ -1,8 +1,8 @@
 diff --git a/arch/arm64/configs/vendor/timelm-bakasu.config b/arch/arm64/configs/vendor/timelm-bakasu.config
-index 4dbd70296..e731df977 100644
+index 378aeb9c1..59ca277a8 100644
 --- a/arch/arm64/configs/vendor/timelm-bakasu.config
 +++ b/arch/arm64/configs/vendor/timelm-bakasu.config
-@@ -1,10 +1,18 @@
+@@ -1,9 +1,17 @@
  CONFIG_KSU=y
 -CONFIG_KSU_MANUAL_HOOK=y
 -CONFIG_KSU_MANUAL_HOOK_AUTO_SETUID_HOOK=y
@@ -11,7 +11,6 @@ index 4dbd70296..e731df977 100644
 -# CONFIG_KSU_TRACEPOINT_HOOK is not set
 -# CONFIG_KSU_SUSFS is not set
  # CONFIG_KSU_DEBUG is not set
- # CONFIG_KSU_TOOLKIT_SUPPORT is not set
  # CONFIG_KSU_MULTI_MANAGER_SUPPORT is not set
 +CONFIG_KSU_SUSFS=y
 +CONFIG_KSU_SUSFS_SUS_PATH=y

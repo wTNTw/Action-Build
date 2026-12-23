@@ -1,9 +1,9 @@
 diff --git a/arch/arm64/configs/vendor/timelm-bakasu.config b/arch/arm64/configs/vendor/timelm-bakasu.config
 new file mode 100644
-index 000000000..4dbd70296
+index 000000000..378aeb9c1
 --- /dev/null
 +++ b/arch/arm64/configs/vendor/timelm-bakasu.config
-@@ -0,0 +1,10 @@
+@@ -0,0 +1,9 @@
 +CONFIG_KSU=y
 +CONFIG_KSU_MANUAL_HOOK=y
 +CONFIG_KSU_MANUAL_HOOK_AUTO_SETUID_HOOK=y
@@ -12,7 +12,6 @@ index 000000000..4dbd70296
 +# CONFIG_KSU_TRACEPOINT_HOOK is not set
 +# CONFIG_KSU_SUSFS is not set
 +# CONFIG_KSU_DEBUG is not set
-+# CONFIG_KSU_TOOLKIT_SUPPORT is not set
 +# CONFIG_KSU_MULTI_MANAGER_SUPPORT is not set
 diff --git a/drivers/Kconfig b/drivers/Kconfig
 index 1becc393f..4a7c422be 100644
